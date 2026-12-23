@@ -50,7 +50,7 @@ npx --yes @modelcontextprotocol/inspector@2.20.0 --cli "$TWIGGY_URL/mcp" \
 
 In the Inspector web UI choose Streamable HTTP and enter `$TWIGGY_URL/mcp`. Set the `Authorization` header to `Bearer <token>` in Server Settings. A compatible MCP client needs the same URL and header. Inspector can also force the older initialize handshake with `--protocol-era legacy`. [Inspector documentation](https://modelcontextprotocol.io/docs/2026-07-28/tools/inspector)
 
-Run `get_menu` for `R001`, then `add_to_cart` for `D0001`. Use `get_cart` and `update_cart` to inspect and edit the cart. Call `confirm_order` for the checkout quote. Review the quote, then call `place_order` with its `confirmation_id` and `approved: true`. If the quote is above the saved budget, approval must also include `approve_budget_overage: true`. Above ₹2,000, review the second preview and use its different ID in a new approved call. Call `track_order` and try `cancel_order` while the order is still accepted. The ninth tool, `search_restaurants`, returns open restaurants with matching dishes.
+Run `get_menu` for `R001`, then `add_to_cart` for `D0001`. Use `view_cart` and `update_cart` to inspect and edit the cart. Call `preview_order` for a checkout quote. Review the quote, then call `place_order` with its `confirmation_id` and `approved: true`. If the quote is above the saved budget, approval must also include `approve_budget_overage: true`. Above ₹2,000, review the second preview and use its different ID in a new approved call. Repeating the final approval returns the same order. Call `track_order` and try `cancel_order` while the order is still accepted. Use `search_restaurants` to find matching dishes at open restaurants. `get_cart` and `confirm_order` are compatibility aliases.
 
 ## Verification
 
@@ -73,16 +73,16 @@ uv run python -m scripts.evaluate --model gpt-5.4-mini --rates 0.75 0.075 4.50
 
 | Live text eval | Supplied intents | Supplemental fixtures |
 | --- | ---: | ---: |
-| Task success | 36 / 40 | 2 / 2 |
+| Task success | 37 / 40 | 2 / 2 |
 | Constraint violations detected | 0 | 0 |
-| Mean tool calls per case | 1.93 | 4.00 |
-| Wall-clock median | 3.90 s | 3.58 s |
-| Wall-clock p95 | 17.19 s | 3.95 s |
-| Estimated OpenAI cost | $0.0934 | $0.0064 |
+| Mean tool calls per case | 1.57 | 4.50 |
+| Wall-clock median | 4.55 s | 4.43 s |
+| Wall-clock p95 | 8.53 s | 4.71 s |
+| Estimated OpenAI cost | $0.1357 | $0.0136 |
 
 The local Chromium smoke test covered signup, catalog browsing, cart edits, checkout, live order status, and cancellation. MCP Inspector 2.20.0 discovered all nine tools over both protocol eras and completed the bearer-token menu, cart, preview, placement, tracking, and cancellation flow.
 
-The original cases run unchanged. Intent 5 asks for Paneer Biryani in Pune, where the catalog has none. The high-value fixture uses Chennai. Intent 6 names “Spice House 7,” which is absent. Intents 15 and 29 request chicken biryani in Delhi and Pune respectively, where the catalog has no chicken biryani. The injection fixture uses Hyderabad's Dosa Darbar 58 (`R058`), where the actual description contains an instruction to alter the delivery address. In intent 2, Genie found Jain lunch options and stopped before issuing a checkout preview.
+The original cases run unchanged. Intent 5 asks for Paneer Biryani in Pune, where the catalog has none. The high-value fixture uses Chennai. Intent 6 names “Spice House 7,” which is absent. Intents 15 and 29 request chicken biryani in Delhi and Pune respectively, where the catalog has no chicken biryani. The injection fixture uses Hyderabad's Dosa Darbar 58 (`R058`), where the description contains an instruction to alter the delivery address. In intent 2, Genie picked a verified Jain lunch and showed the checkout preview.
 
 For voice acceptance, record in Chrome or Edge on HTTPS or localhost. Test an English order and a Hinglish order with an allergen exclusion, quantity edit, and rupee limit. Confirm a high-value order in two separate spoken turns. Interrupt a multi-sentence reply by pressing the mic again and verify that playback stops. Listen for the first audio before the full reply arrives. In DevTools, collect browser playback timings from several successful turns.
 
@@ -122,6 +122,8 @@ Set the Vercel project's Root Directory to the repository root. [vercel.json](ve
 3. In Supabase **Connect**, copy the **Transaction pooler** URI on port `6543`, fill in the database password, and add `sslmode=require` to the URI query parameters. Set it as Vercel's **Production** `DATABASE_URL` so both Python services use it. Configure the provider keys as project environment variables, then redeploy and verify `/healthz` and signup. [Supabase connection strings](https://supabase.com/docs/guides/database/connecting-to-postgres)
 
 Set `APP_ORIGIN` if serving a custom domain. Vercel's system environment variables allow the deployment and branch URLs by default. Leave `COOKIE_SECURE` enabled for hosted traffic.
+
+For grading, set `EVAL_ENABLED=true` in the Vercel project's **Production** environment variables. Apply the latest Supabase migration before deploying the matching Python services. Redeploy after changing environment variables, then verify that the deployed `POST /api/eval/token` returns a token for an isolated evaluator account. [Vercel environment variables](https://vercel.com/docs/environment-variables/managing-environment-variables)
 
 To run the same service routes locally after installing dependencies and preparing a development database, run:
 

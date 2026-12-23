@@ -57,9 +57,13 @@ def test_auth_and_mcp_transport():
             for mode, version in (("auto", "2026-07-28"), ("legacy", "2025-11-25")):
                 async with mcp(token, mode) as client:
                     assert client.protocol_version == version
-                    tools = (await client.list_tools()).tools
-                    assert len(tools) == 9
-                    assert not (await call(client, "get_cart"))["items"]
+                    tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+                    assert {"view_cart", "preview_order", "get_cart", "confirm_order"} <= tools.keys()
+                    assert tools["view_cart"].output_schema["properties"]["items"]["type"] == "array"
+                    assert tools["view_cart"].annotations.read_only_hint
+                    assert tools["place_order"].output_schema["type"] == "object"
+                    assert tools["place_order"].annotations.destructive_hint
+                    assert await call(client, "view_cart") == await call(client, "get_cart")
             async with mcp(token) as client:
                 assert (await call(client, "add_to_cart", dish_id="D0001"))["total"] == 343
             assert (await api.get("/api/cart", headers=auth(other))).json()["total"] == 0
@@ -99,7 +103,10 @@ def test_catalog_allergens_closed_and_atomic_swap():
             token = await create(api, allergens=["peanut"])
             async with mcp(token) as client:
                 assert (await call(client, "add_to_cart", dish_id="D0002"))["error"] == "diet_conflict"
-                assert (await call(client, "add_to_cart", dish_id="D0010"))["error"] == "allergen_conflict"
+                refusal = await client.call_tool("add_to_cart", {"dish_id": "D0010"})
+                assert refusal.is_error and refusal.structured_content["error"] == "allergen_conflict"
+                blocked = await call(client, "search_restaurants", query="lemon rice")
+                assert not blocked["restaurants"] and blocked["excluded_allergens"] == ["peanut"]
                 assert (await call(client, "add_to_cart", dish_id="D0305"))["error"] == "restaurant_closed"
                 result = await call(
                     client,
@@ -164,13 +171,20 @@ def test_preview_staleness_ownership_and_concurrent_checkout():
                     "confirmation_not_found",
                 }
                 preview = await call(client, "confirm_order")
+                competing = await call(client, "preview_order")
                 async with mcp(token) as second_client:
                     outcomes = await asyncio.gather(
                         call(client, "place_order", **args(preview)),
-                        call(second_client, "place_order", **args(preview)),
+                        call(second_client, "place_order", **args(competing)),
                     )
                 assert len([result for result in outcomes if result.get("order_id")]) == 1
-                order_id = next(result["order_id"] for result in outcomes if "order_id" in result)
+                winner = next(index for index, result in enumerate(outcomes) if "order_id" in result)
+                order_id = outcomes[winner]["order_id"]
+                used = (preview, competing)[winner]
+                with Session.begin() as db:
+                    db.delete(db.get(Confirmation, used["confirmation_id"]))
+                assert (await call(client, "place_order", **args(used)))["order_id"] == order_id
+                assert (await call(stranger, "place_order", **args(used)))["error"] == "confirmation_not_found"
                 assert (await call(stranger, "track_order", order_id=order_id))["error"] == "order_not_found"
                 assert (await call(stranger, "cancel_order", order_id=order_id))["error"] == "order_not_found"
                 assert (await call(client, "get_cart"))["total"] == 0
@@ -179,6 +193,31 @@ def test_preview_staleness_ownership_and_concurrent_checkout():
                     order.created_at -= timedelta(seconds=16)
                 assert (await call(client, "track_order", order_id=order_id))["status"] == "ACCEPTED"
                 assert (await call(client, "cancel_order", order_id=order_id))["status"] == "CANCELLED"
+
+    asyncio.run(run())
+
+
+def test_city_change_and_limit_clear_keep_browse_available():
+    async def run():
+        async with httpx.AsyncClient(base_url=BASE, timeout=35) as api:
+            token = await create(api, diet="eggetarian", budget=400)
+            headers = auth(token)
+            profile = (await api.get("/api/profile", headers=headers)).json()
+            assert profile["diet"] == "egg"
+            async with mcp(token) as client:
+                await call(client, "add_to_cart", dish_id="D0001")
+                quote = payloads(await events(api, token, {"action": "preview"}), "preview")[-1]
+                response = await api.put("/api/profile", headers=headers, json={**profile, "city": "Chennai"})
+                response.raise_for_status()
+                assert not (await call(client, "view_cart"))["items"]
+                stale = await events(api, token, {"action": "approve", "presented_id": quote["confirmation_id"]})
+                assert ("preview", None) in stale and not payloads(stale, "order")
+
+                await events(api, token, {"text": "Set my order limit to ₹150."})
+                assert not (await call(client, "search_restaurants", diet="eggetarian"))["restaurants"]
+                assert (await api.get("/api/restaurants", headers=headers)).json()["restaurants"]
+                cleared = payloads(await events(api, token, {"action": "clear_limit"}), "cart")[-1]
+                assert cleared["order_limit"] is None and cleared["saved_budget"] == 400
 
     asyncio.run(run())
 
@@ -227,7 +266,7 @@ def test_genie_persistent_limit_and_fresh_two_stage_approval():
                 assert (await call(client, "add_to_cart", dish_id="D0001", quantity=2))[
                     "error"
                 ] == "order_limit_exceeded"
-                await events(api, token, {"text": "Lift the order limit."})
+                await events(api, token, {"text": "Forget the 500 limit."})
                 assert (await call(client, "get_cart"))["order_limit"] is None
                 await call(client, "add_to_cart", dish_id="D0001", quantity=7)
                 first = payloads(await events(api, token, {"action": "preview"}), "preview")[-1]
@@ -289,6 +328,10 @@ def test_genie_persistent_limit_and_fresh_two_stage_approval():
                 with Session.begin() as db:
                     order = db.scalar(select(Order).where(Order.id == placed["order_id"]))
                     order.created_at -= timedelta(seconds=120)
+                assert (await tracking_snapshot())[0]["status"] == "OUT_FOR_DELIVERY"
+                with Session.begin() as db:
+                    order = db.get(Order, placed["order_id"])
+                    order.created_at -= timedelta(minutes=order.eta_minutes, seconds=1)
                 assert (await tracking_snapshot())[0]["status"] == "DELIVERED"
                 assert (await call(client, "cancel_order", order_id=placed["order_id"]))[
                     "error"

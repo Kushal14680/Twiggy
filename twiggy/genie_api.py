@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
-from sse_starlette import EventSourceResponse, JSONServerSentEvent
+from sse_starlette import EventSourceResponse, JSONServerSentEvent, ServerSentEvent
 
 from . import genie
 from .api import UserID, source_ip
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/genie")
 
 class Message(BaseModel):
     text: Annotated[str, Field(max_length=1500)] = ""
-    action: Literal["preview", "approve", "dismiss"] | None = None
+    action: Literal["preview", "approve", "dismiss", "clear_limit"] | None = None
     presented_id: Annotated[str, Field(max_length=64)] | None = None
 
     @model_validator(mode="after")
@@ -40,7 +40,8 @@ async def chat(payload: Message, user_id: UserID, request: Request):
     end = object()
 
     async def emit(kind, data):
-        await queue.put(JSONServerSentEvent(event=kind, data=data))
+        event = ServerSentEvent(event=kind, data="null") if data is None else JSONServerSentEvent(event=kind, data=data)
+        await queue.put(event)
 
     async def produce():
         try:

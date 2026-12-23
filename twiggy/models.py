@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, String
+from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, now
@@ -100,9 +100,11 @@ class Confirmation(Base):
 
 class Order(Base):
     __tablename__ = "orders"
+    __table_args__ = (UniqueConstraint("confirmation_id", name="uq_orders_confirmation_id"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    confirmation_id: Mapped[str | None] = mapped_column(String(36))
     restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"))
     restaurant_name: Mapped[str]
     items: Mapped[list] = mapped_column(JSON)

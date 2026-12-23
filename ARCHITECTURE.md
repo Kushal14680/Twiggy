@@ -31,7 +31,7 @@ flowchart LR
 
 Search joins each dish with its restaurant, then applies all filters to the same dish. The stored availability flag controls ordering. ETA adds prep time, three minutes for pickup, and travel at 24 km/h over the straight-line distance to the saved pin or city center. The tool results omit restaurant descriptions. An ingredient explicitly named in a dish can add an allergen exclusion even when the seed tag is missing.
 
-Each account has one active cart, with a single restaurant per cart. Mutations serialize on the owner's PostgreSQL row. A swap computes and validates the entire edit before changing any line. Profile and cart revisions invalidate previously quoted previews. The saved budget ranks affordable dishes first and overages require explicit approval. Genie stores a stated order limit until the user explicitly updates or clears it. The limit gates both cart edits and checkout.
+Each account has one active cart, with a single restaurant per cart. Mutations serialize on the owner's PostgreSQL row. A swap computes and validates the entire edit before changing any line. Changing delivery city clears a cart from another city. Profile and cart revisions invalidate previously quoted previews, and the orders stream sends those revisions to open tabs. The saved budget ranks affordable dishes first and overages require explicit approval. Genie stores a stated order limit until the user updates it or clears it from chat or the cart. The limit gates cart edits and checkout. Browse still shows matching dishes.
 
 ```mermaid
 stateDiagram-v2
@@ -49,9 +49,9 @@ stateDiagram-v2
   OutForDelivery --> Delivered
 ```
 
-Approval carries a preview ID tied to user, revisions, stage, five-minute expiry, and quoted total. Genie hides placement from the model's available tools. The controller accepts a dedicated UI approval or a fresh, unambiguous affirmation with the ID of the displayed preview. The microphone captures that ID when recording starts. MCP validates every approval again, including the overage and second stage. The final approval consumes the confirmation, creates an order, and clears the cart in one transaction. Payment and refunds are simulated.
+Approval carries a preview ID tied to user, revisions, stage, five-minute expiry, and quoted total. Genie hides placement from the model's available tools. The controller accepts a dedicated UI approval or a fresh, unambiguous affirmation with the ID of the displayed preview. The microphone captures that ID when recording starts. MCP validates every approval again, including the overage and second stage. The final approval consumes the confirmation, creates an order, and clears the cart in one transaction. The order stores the final confirmation ID so retries return that order. Payment and refunds are simulated.
 
-PostgreSQL persists a status timeline. Order reads apply due transitions, including after downtime. The local and Render maintenance loop also advances orders without incoming requests. Order SSE sends a current snapshot on connection and whenever it changes, so a reconnect recovers any missed status. Cancellation locks the order, applies due transitions, and accepts cancellation through ACCEPTED.
+PostgreSQL persists a status timeline. Order reads apply due transitions, including after downtime. Simulated delivery finishes at the quoted ETA. The local and Render maintenance loop also advances orders without incoming requests. Order SSE sends a current snapshot on connection and whenever it changes, so a reconnect recovers any missed status. Cancellation locks the order, applies due transitions, and accepts cancellation through ACCEPTED.
 
 ## Genie and audio
 

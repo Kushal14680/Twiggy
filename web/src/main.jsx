@@ -21,7 +21,8 @@ const suggestions = [
 
 const toolLabels = {
   search_restaurants: 'Search menus', get_menu: 'Read menu', add_to_cart: 'Add to cart', get_cart: 'Check cart',
-  update_cart: 'Edit cart', confirm_order: 'Quote order', place_order: 'Process approval',
+  view_cart: 'Check cart', update_cart: 'Edit cart', confirm_order: 'Quote order', preview_order: 'Quote order',
+  place_order: 'Process approval',
   track_order: 'Track order', cancel_order: 'Cancel order',
 };
 
@@ -55,7 +56,11 @@ function App() {
   const [messages, setMessages] = useState([]);
   const [trace, setTrace] = useState([]);
   const [text, setText] = useState('');
-  const [preview, setPreview] = useState(null);
+  const [quote, setPreview] = useState(null);
+  const [revisions, setRevisions] = useState(null);
+  const preview = quote && (
+    !revisions || (revisions.cart_revision <= quote.revision && revisions.profile_revision <= quote.profile_revision)
+  ) ? quote : null;
   const [cart, setCart] = useState(null);
   const [orders, setOrders] = useState([]);
   const [error, setError] = useState('');
@@ -83,6 +88,7 @@ function App() {
     }).catch((failure) => { if (active) setError(failure.message); });
     const updates = new EventSource('/api/orders/events');
     updates.addEventListener('orders', (event) => setOrders(JSON.parse(event.data)));
+    updates.addEventListener('checkout', (event) => setRevisions(JSON.parse(event.data)));
     return () => {
       active = false;
       request.current?.abort();
@@ -169,14 +175,12 @@ function App() {
     if (profile) setText('');
   }
 
-  async function edit(dishId, quantity, increment = false) {
+  async function edit(body) {
     if (editing) return;
     setEditing(true);
     setError('');
     try {
-      const next = await api('/cart', {
-        method: 'PATCH', body: { dish_id: dishId, quantity, increment },
-      });
+      const next = await api('/cart', { method: 'PATCH', body });
       if (next.revision !== cart?.revision) {
         presented.current = null;
         setPreview(null);
@@ -206,6 +210,7 @@ function App() {
       setMessages([]);
       setTrace([]);
       setPreview(null);
+      setRevisions(null);
       setCart(null);
       setOrders([]);
       setTab('genie');
@@ -301,7 +306,8 @@ function App() {
         {tab !== 'genie' && error && <p className="error" role="alert">{error}</p>}
       </div>
       <aside className="sidebar">
-        <Cart cart={cart} profile={profile} edit={edit} review={() => send({ action: 'preview' })} busy={!!busy || editing} />
+        <Cart cart={cart} profile={profile} edit={edit} review={() => send({ action: 'preview' })}
+          clearLimit={() => send({ action: 'clear_limit' })} busy={!!busy || editing} />
         {profile && <section className="preferences">
           <div><Leaf size={18} /><h2>Food preferences</h2></div>
           <p>{dietName[profile.diet]}{profile.allergens.length ? ' · Avoid ' + profile.allergens.join(', ').replaceAll('_', ' ') : ''}</p>
@@ -309,7 +315,7 @@ function App() {
         </section>}
       </aside>
     </main>
-    {account && <Account mode={account} profile={profile} onClose={() => setAccount(null)}
+    {account && <Account mode={account} profile={profile} hasCart={!!cart?.items.length} onClose={() => setAccount(null)}
       onSaved={(next) => { setProfile(next); setAccount(null); }} onLogout={logout} />}
   </>;
 }

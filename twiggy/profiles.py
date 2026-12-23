@@ -10,7 +10,7 @@ CITY_CENTERS = {
     "Chennai": (13.0827, 80.2707),
     "Pune": (18.5204, 73.8567),
 }
-Diet = Literal["veg", "nonveg", "egg", "jain"]
+Diet = Literal["veg", "nonveg", "egg", "eggetarian", "jain"]
 ALLERGENS = {
     "peanut",
     "tree_nut",
@@ -69,7 +69,8 @@ class Profile(BaseModel):
         if not isinstance(value, str):
             return value
         diet = value.strip().lower()
-        return {"vegetarian": "veg", "non-vegetarian": "nonveg", "non-veg": "nonveg"}.get(diet, diet)
+        aliases = {"vegetarian": "veg", "non-vegetarian": "nonveg", "non-veg": "nonveg", "eggetarian": "egg"}
+        return aliases.get(diet, diet)
 
     @field_validator("allergens")
     @classmethod

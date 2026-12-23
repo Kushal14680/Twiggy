@@ -10,7 +10,7 @@ const blank = {
   allergens: [], budget: '', address: '', lat: '', lng: '',
 };
 
-export default function Account({ mode: initialMode, profile, onClose, onSaved, onLogout }) {
+export default function Account({ mode: initialMode, profile, hasCart, onClose, onSaved, onLogout }) {
   const [mode, setMode] = useState(initialMode);
   const [form, setForm] = useState({ ...blank, ...profile });
   const [busy, setBusy] = useState(false);
@@ -25,7 +25,9 @@ export default function Account({ mode: initialMode, profile, onClose, onSaved, 
 
   function change(event) {
     const { name, value } = event.target;
-    setForm((current) => ({ ...current, [name]: value, ...(name === 'city' ? { lat: '', lng: '' } : {}) }));
+    setForm((current) => ({
+      ...current, [name]: value, ...(name === 'city' ? { address: '', lat: '', lng: '' } : {}),
+    }));
   }
 
   function setPin() {
@@ -117,14 +119,14 @@ export default function Account({ mode: initialMode, profile, onClose, onSaved, 
             </fieldset>
             <label>Saved budget (₹)<input name="budget" type="number" min="1" max="1000000"
               value={form.budget ?? ''} onChange={change} placeholder="Optional" /></label>
-            {mode === 'profile' && <>
-              <label>Saved address<input name="address" value={form.address ?? ''} onChange={change} /></label>
-              <div className="form-grid">
-                <label>Latitude<input name="lat" value={form.lat ?? ''} type="number" step="any" min="-90" max="90" onChange={change} /></label>
-                <label>Longitude<input name="lng" value={form.lng ?? ''} type="number" step="any" min="-180" max="180" onChange={change} /></label>
-              </div>
-              <button type="button" className="text-button" onClick={setPin}><LocateFixed size={15} /> Use current location</button>
-            </>}
+            {hasCart && profile && form.city !== profile.city &&
+              <p className="hint">Changing city clears a cart from another city.</p>}
+            <label>Saved address<input name="address" value={form.address ?? ''} onChange={change} /></label>
+            <div className="form-grid">
+              <label>Latitude<input name="lat" value={form.lat ?? ''} type="number" step="any" min="-90" max="90" onChange={change} /></label>
+              <label>Longitude<input name="lng" value={form.lng ?? ''} type="number" step="any" min="-180" max="180" onChange={change} /></label>
+            </div>
+            <button type="button" className="text-button" onClick={setPin}><LocateFixed size={15} /> Use current location</button>
           </>}
           {error && <p className="error" role="alert">{error}</p>}
           <button className="primary" disabled={busy}>{mode === 'profile' ? 'Save profile' : mode === 'signup' ? 'Create account' : 'Sign in'}</button>

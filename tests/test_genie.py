@@ -18,6 +18,10 @@ from twiggy import genie, voice
         ("₹२५० के अंदर", (True, 250)),
         ("change the limit to ₹2,500.", (True, 2500)),
         ("clear my order limit", (True, None)),
+        ("forget the 300 limit, order 10 masala dosas", (True, None)),
+        ("clear the ₹300 spending limit, but keep it under ₹500", (True, 500)),
+        ("₹300 limit hata do", (True, None)),
+        ("don't clear my order limit", (False, None)),
         ("make it two", (False, None)),
     ],
 )

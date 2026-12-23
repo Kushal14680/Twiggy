@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Clock3, Minus, Plus, Search, ShoppingBag, Star, Truck } from 'lucide-react';
 import { api, price } from './api';
 
-export function Cart({ cart, edit, review, busy, profile }) {
+export function Cart({ cart, edit, review, clearLimit, busy, profile }) {
   const items = cart?.items ?? [];
   return (
     <section className="cart-panel">
@@ -17,16 +17,21 @@ export function Cart({ cart, edit, review, busy, profile }) {
           <div><strong>{item.name}</strong><small>{price(item.line_total)}</small></div>
           <div className="quantity">
             <button type="button" aria-label={'Remove one ' + item.name} disabled={busy}
-              onClick={() => edit(item.dish_id, item.quantity - 1)}><Minus size={14} /></button>
+              onClick={() => edit({ dish_id: item.dish_id, quantity: item.quantity - 1 })}><Minus size={14} /></button>
             <span>{item.quantity}</span>
             <button type="button" aria-label={'Add one ' + item.name} disabled={busy}
-              onClick={() => edit(item.dish_id, item.quantity + 1)}><Plus size={14} /></button>
+              onClick={() => edit({ dish_id: item.dish_id, quantity: item.quantity + 1 })}><Plus size={14} /></button>
           </div>
         </div>)}
         <div className="total"><span>Estimated total</span><strong>{price(cart.total)}</strong></div>
-        <p className="hint"><Clock3 size={15} /> {cart.eta_minutes} min estimated delivery</p>
+        {cart.eta_minutes == null
+          ? <p className="hint">This cart is from another delivery city.</p>
+          : <p className="hint"><Clock3 size={15} /> {cart.eta_minutes} min estimated delivery</p>}
         {cart.above_saved_budget && <p className="budget-note">Above saved budget of {price(cart.saved_budget)}</p>}
-        <button type="button" className="primary wide" onClick={review} disabled={busy}>Review order</button>
+        {cart.eta_minutes == null
+          ? <button type="button" className="primary wide" onClick={() => edit({ clear: true })}
+              disabled={busy}>Clear cart</button>
+          : <button type="button" className="primary wide" onClick={review} disabled={busy}>Review order</button>}
       </div> : <div className="cart-empty">
         <span className="bag-outline"><ShoppingBag size={29} strokeWidth={1.25} /></span>
         <strong>Your cart is empty</strong>
@@ -34,7 +39,9 @@ export function Cart({ cart, edit, review, busy, profile }) {
       </div>}
       {(cart?.order_limit || profile?.budget) && <div className="cart-footer">
         {profile?.budget && <span>Saved budget <b>{price(profile.budget)}</b></span>}
-        {cart?.order_limit && <span>Order limit <b>{price(cart.order_limit)}</b></span>}
+        {cart?.order_limit && <span>Order limit <b>{price(cart.order_limit)}</b>
+          <button className="text-button" type="button" onClick={clearLimit} disabled={busy}>Clear limit</button>
+        </span>}
       </div>}
     </section>
   );
@@ -129,7 +136,8 @@ function Dish({ item, onAdd, closed }) {
   return <div className="dish">
     <div><strong>{item.name}</strong><small>{price(item.price)} · {item.eta_minutes} min
       {item.allergens.length > 0 && ' · ' + item.allergens.join(', ').replaceAll('_', ' ')}</small></div>
-    <button className="dish-add" disabled={closed} onClick={() => onAdd(item.dish_id, 1, true)}
+    <button className="dish-add" disabled={closed}
+      onClick={() => onAdd({ dish_id: item.dish_id, quantity: 1, increment: true })}
       aria-label={'Add ' + item.name}><Plus size={16} /> Add</button>
   </div>;
 }

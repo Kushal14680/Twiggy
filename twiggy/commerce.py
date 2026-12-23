@@ -9,7 +9,7 @@ from .models import CartLine, Confirmation, Credential, Dish, Order, RateBucket,
 
 HIGH_VALUE = 2_000
 CONFIRMATION_TTL = timedelta(minutes=5)
-STEPS = [(12, "ACCEPTED"), (30, "PREPARING"), (65, "OUT_FOR_DELIVERY"), (105, "DELIVERED")]
+STEPS = [(12, "ACCEPTED"), (30, "PREPARING"), (65, "OUT_FOR_DELIVERY")]
 TERMINAL = {"DELIVERED", "CANCELLED"}
 
 
@@ -57,7 +57,7 @@ def cart(db, user):
         "currency": "INR",
         "restaurant_id": rows[0][2].id if rows else None,
         "restaurant_name": rows[0][2].name if rows else None,
-        "eta_minutes": max((item["eta_minutes"] for item in items), default=None),
+        "eta_minutes": max((item["eta_minutes"] for item in items if item["eta_minutes"] is not None), default=None),
         "revision": user.cart_revision,
         "saved_budget": user.budget,
         "order_limit": user.order_limit,
@@ -168,6 +168,7 @@ def preview(db, user, snapshot=None, stage=1):
     return {
         **snapshot,
         "confirmation_id": confirmation.id,
+        "profile_revision": confirmation.profile_revision,
         "stage": stage,
         "approval_count": 2 if snapshot["total"] > HIGH_VALUE else 1,
         "expires_at": confirmation.expires_at.isoformat(),
@@ -195,6 +196,12 @@ def order_view(order):
 def place(db, user, confirmation_id, approved, approve_budget_overage=False):
     if not approved:
         raise CommerceError("approval_required", "Get explicit approval of the displayed preview first.", 409)
+    existing = db.scalar(
+        select(Order).where(Order.user_id == user.id, Order.confirmation_id == confirmation_id).with_for_update()
+    )
+    if existing:
+        advance(existing, now())
+        return order_view(existing)
     confirmation = db.get(Confirmation, confirmation_id)
     if not confirmation or confirmation.user_id != user.id:
         raise CommerceError("confirmation_not_found", "Confirmation not found.", 404)
@@ -225,6 +232,7 @@ def place(db, user, confirmation_id, approved, approve_budget_overage=False):
     order = Order(
         id=str(uuid4()),
         user_id=user.id,
+        confirmation_id=confirmation.id,
         restaurant_id=snapshot["restaurant_id"],
         restaurant_name=snapshot["restaurant_name"],
         items=snapshot["items"],
@@ -245,7 +253,7 @@ def advance(order, at):
     if order.status in TERMINAL:
         return
     known = {item["status"] for item in order.timeline}
-    for seconds, status in STEPS:
+    for seconds, status in (*STEPS, (order.eta_minutes * 60, "DELIVERED")):
         due = order.created_at + timedelta(seconds=seconds)
         if due <= at and status not in known:
             order.status = status

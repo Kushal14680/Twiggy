@@ -49,7 +49,7 @@ def fits_diet(dish, diet):
     meat = dish.veg_type == "nonveg" or ANIMAL.search(dish.name) or {"fish", "shellfish"} & allergens
     if diet == "nonveg":
         return True
-    if diet == "egg":
+    if diet in {"egg", "eggetarian"}:
         return not meat
     veg = not meat and dish.veg_type == "veg" and "egg" not in allergens
     return veg and (diet != "jain" or dish.jain_friendly)
@@ -65,7 +65,7 @@ def dish_view(dish, restaurant, user):
         "jain_friendly": dish.jain_friendly,
         "spice_level": dish.spice_level,
         "allergens": sorted(declared_allergens(dish)),
-        "eta_minutes": eta(dish, restaurant, user),
+        "eta_minutes": eta(dish, restaurant, user) if restaurant.city == user.city else None,
     }
 
 
@@ -110,6 +110,7 @@ def search(
     max_spice=None,
     max_eta=None,
     limit=8,
+    respect_order_limit=True,
 ):
     if city and city.casefold() != user.city.casefold():
         return {"restaurants": [], "message": f"Change your delivery city from {user.city} to search there."}
@@ -128,7 +129,9 @@ def search(
         filters.append(Dish.spice_level <= max_spice)
 
     excluded = set(user.allergens) | {normalize_allergen(value) for value in exclude_allergens}
-    budget = min(value for value in (user.budget, user.order_limit, 1_000_001) if value is not None)
+    order_limit = user.order_limit if respect_order_limit else None
+    budget = min(value for value in (user.budget, order_limit, 1_000_001) if value is not None)
+    excluded_matches = set()
     ranked = []
     for dish, restaurant in db.execute(select(Dish, Restaurant).join(Restaurant).where(*filters)):
         if cuisine and cuisine.casefold() not in restaurant.cuisine.casefold():
@@ -139,12 +142,13 @@ def search(
             continue
         if not fits_diet(dish, user.diet) or (diet and not fits_diet(dish, diet)):
             continue
-        if declared_allergens(dish) & excluded:
-            continue
         delivery_eta = eta(dish, restaurant, user)
         if (max_eta is not None and delivery_eta > max_eta) or (
-            user.order_limit is not None and dish.price > user.order_limit
+            order_limit is not None and dish.price > order_limit
         ):
+            continue
+        if conflict := declared_allergens(dish) & excluded:
+            excluded_matches.update(conflict)
             continue
         ranked.append(
             ((dish.price > budget, -dish.rating, delivery_eta, dish.price, dish.id), dish, restaurant)
@@ -162,6 +166,7 @@ def search(
         "restaurants": list(groups.values()),
         "saved_budget": user.budget,
         "order_limit": user.order_limit,
+        "excluded_allergens": sorted(excluded_matches) if not groups else [],
     }
 
 

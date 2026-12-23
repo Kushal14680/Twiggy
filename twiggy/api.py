@@ -184,6 +184,10 @@ def profile(user_id: UserID):
 def save_profile(payload: Profile, user_id: UserID):
     with Session.begin() as db:
         user = commerce.get_user(db, user_id, lock=True)
+        if user.city != payload.city and any(
+            restaurant.city != payload.city for _, _, restaurant in commerce.lines(db, user)
+        ):
+            commerce.update(db, user, None, None, clear=True)
         for key, value in payload.model_dump().items():
             setattr(user, key, value)
         user.profile_revision += 1
@@ -213,6 +217,7 @@ def restaurants(
             min_rating=min_rating,
             min_spice=min_spice,
             limit=20,
+            respect_order_limit=False,
         )
 
 
@@ -242,8 +247,12 @@ def edit_cart(payload: CartEdit, user_id: UserID):
 
 @api.get("/orders")
 def orders(user_id: UserID):
+    return order_snapshot(user_id)[0]
+
+
+def order_snapshot(user_id: str):
     with Session.begin() as db:
-        commerce.get_user(db, user_id)
+        user = commerce.get_user(db, user_id)
         records = db.scalars(
             select(Order)
             .where(Order.user_id == user_id)
@@ -255,7 +264,7 @@ def orders(user_id: UserID):
         for order in records:
             commerce.advance(order, now())
             result.append(commerce.order_view(order))
-        return result
+        return result, {"cart_revision": user.cart_revision, "profile_revision": user.profile_revision}
 
 
 @api.post("/orders/{order_id}/cancel")
@@ -269,14 +278,17 @@ async def order_events(request: Request, user_id: UserID):
     token, kind = request_credential(request)
 
     async def generate():
-        previous = None
+        previous_orders = previous_revisions = None
         while not await request.is_disconnected():
             if not await to_thread(identity, token, kind):
                 return
-            current = await to_thread(orders, user_id)
-            if current != previous:
+            current, revisions = await to_thread(order_snapshot, user_id)
+            if current != previous_orders:
                 yield JSONServerSentEvent(data=current, event="orders")
-                previous = current
+                previous_orders = current
+            if revisions != previous_revisions:
+                yield JSONServerSentEvent(data=revisions, event="checkout")
+                previous_revisions = revisions
             await sleep(2)
 
     return EventSourceResponse(generate(), ping=15, headers={"Cache-Control": "no-store"})
