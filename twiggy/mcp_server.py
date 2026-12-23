@@ -1,8 +1,9 @@
+import os
 from asyncio import to_thread
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Annotated, Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx2
 from mcp import Client
@@ -12,6 +13,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import Field
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
+from starlette.routing import Route
 
 from . import catalog, commerce
 from .db import Session, settings
@@ -159,10 +161,12 @@ class BearerMCP:
                     "localhost:*",
                     "127.0.0.1",
                     "127.0.0.1:*",
-                    urlsplit(settings.app_origin).netloc,
                     urlsplit(settings.mcp_url).netloc,
+                    *(urlsplit(origin).netloc for origin in settings.browser_origins),
                 ],
-                allowed_origins=[settings.app_origin],
+                allowed_origins=settings.browser_origins,
+                # Vercel validates routing hosts for public and private ingress.
+                validate_host=not settings.vercel_hosted,
             ),
         )
 
@@ -188,12 +192,27 @@ class BearerMCP:
             principal.reset(context)
 
 
+mcp_endpoint = BearerMCP()
+
+
+def mcp_routes():
+    return [Route(path, mcp_endpoint) for path in ("/mcp", "/mcp/")]
+
+
+def mcp_endpoint_url():
+    if base := os.getenv("TWIGGY_MCP_SERVICE_URL"):
+        return urljoin(base.rstrip("/") + "/", "mcp")
+    if settings.vercel_hosted:
+        raise RuntimeError("Vercel did not inject the Twiggy MCP service binding.")
+    return settings.mcp_url
+
+
 @asynccontextmanager
 async def connect_mcp(token, *, mode="auto", url=None):
     async with (
         httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=15) as http,
         Client(
-            streamable_http_client(url or settings.mcp_url, http_client=http),
+            streamable_http_client(url or mcp_endpoint_url(), http_client=http),
             mode=mode,
             read_timeout_seconds=15,
         ) as client,

@@ -111,9 +111,26 @@ The live Chromium test used synthetic microphone recordings and real Deepgram, O
 
 In the multi-sentence menu reply, browser audio started at 8.52 s and the final model text arrived at 9.90 s. Timings estimate output via Web Audio's device clock and use mic release as the end of speech. See [voice-results.json](eval/voice-results.json) for the samples.
 
+## Vercel deployment
+
+Set the Vercel project's Root Directory to the repository root. [vercel.json](vercel.json) routes `/api/*` and `/healthz` to the FastAPI `app` service, `/mcp` to the bearer-authenticated `mcp` service, and pages and assets to the Vite `web` service. Browser requests use the shared origin, including Genie’s WebSocket. Genie calls the MCP HTTP endpoint through `TWIGGY_MCP_SERVICE_URL`, which Vercel injects into `app` at runtime. Leave that variable unset in project configuration. [Vercel Services](https://vercel.com/docs/services), [service bindings](https://vercel.com/docs/services/bindings)
+
+Set `DATABASE_URL` to the same PostgreSQL database for both Python services and configure the provider keys as project environment variables. Apply the migrations and seed from the repository root against the target database before routing traffic to it. Do that once per target environment using the setup commands above, outside the Vercel service builds. Set `APP_ORIGIN` if serving a custom domain. Vercel's system environment variables allow the deployment and branch URLs by default. Leave `COOKIE_SECURE` enabled for hosted traffic.
+
+To run the same service routes locally after installing dependencies and preparing a development database, run:
+
+```bash
+nvm use
+APP_ORIGIN=http://localhost:3000 COOKIE_SECURE=false npx vercel@69.8.0 dev --local
+```
+
+Open `http://localhost:3000`. The local CLI supplies the binding automatically. All 30 regression tests passed in `vercel dev`, along with smoke checks for the Vite frontend, both MCP paths, and the authenticated WebSocket upgrade. Hosted Vercel verification is pending.
+
+On hosted Vercel, order reads advance the simulated order timeline and authentication checks enforce credential expiry. Periodic expired-row cleanup needs a separate scheduled job. Vercel closes WebSocket or SSE connections at the function duration limit. The orders stream reconnects automatically and the mic opens a new connection on the next turn. [Vercel WebSockets](https://vercel.com/docs/functions/websockets)
+
 ## Render deployment
 
-This first build stays local. The [Blueprint](render.yaml) defines one Singapore Docker web service and managed PostgreSQL. The pre-deploy command applies migrations and seeds the original catalog. Set the three provider secrets on the service. Enable `EVAL_ENABLED` where evaluator accounts are needed. Once deployed, open the public service URL and repeat the Inspector smoke test against its `/mcp` endpoint. [Render Blueprint reference](https://render.com/docs/blueprint-spec)
+For the single-service Docker deployment on Render, use the [Blueprint](render.yaml). It defines one Singapore Docker web service and managed PostgreSQL. The pre-deploy command applies migrations and seeds the original catalog. Set the three provider secrets on the service. Enable `EVAL_ENABLED` where evaluator accounts are needed. Once deployed, open the public service URL and repeat the Inspector smoke test against its `/mcp` endpoint. [Render Blueprint reference](https://render.com/docs/blueprint-spec)
 
 The production image built on Docker Desktop 29.10.1 and passed a smoke test against a fresh PostgreSQL 17 container. The test covered migrations, seeding, non-root startup, packaged React assets, secure cookies, bearer-token isolation, both MCP protocol eras, checkout, and cancellation.
 

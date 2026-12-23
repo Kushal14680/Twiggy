@@ -1,0 +1,29 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "app": {
+      "root": ".",
+      "framework": "fastapi",
+      "entrypoint": "twiggy.main:app",
+      "bindings": [
+        { "type": "service", "service": "mcp", "format": "url", "env": "TWIGGY_MCP_SERVICE_URL" }
+      ]
+    },
+    "mcp": {
+      "root": ".",
+      "framework": "fastapi",
+      "entrypoint": "twiggy.mcp_app:app"
+    },
+    "web": {
+      "root": "web",
+      "framework": "vite"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": { "service": "app" } },
+    { "source": "/healthz", "destination": { "service": "app" } },
+    { "source": "/mcp", "destination": { "service": "mcp" } },
+    { "source": "/mcp/", "destination": { "service": "mcp" } },
+    { "source": "/(.*)", "destination": { "service": "web" } }
+  ]
+}

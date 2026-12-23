@@ -1,3 +1,4 @@
+import os
 from datetime import UTC, datetime
 
 from pydantic import SecretStr, model_validator
@@ -10,7 +11,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     database_url: str = "postgresql+psycopg://twiggy:twiggy@127.0.0.1:5432/twiggy"
-    app_origin: str = "http://localhost:5173"
+    app_origin: str | None = None
     mcp_url: str = "http://127.0.0.1:8000/mcp"
     cookie_secure: bool = True
     eval_enabled: bool = False
@@ -24,12 +25,25 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def render_settings(self):
-        import os
-
         if os.getenv("RENDER") == "true":
             self.app_origin = os.environ["RENDER_EXTERNAL_URL"].rstrip("/")
             self.mcp_url = f"http://127.0.0.1:{os.environ.get('PORT', '10000')}/mcp"
         return self
+
+    @property
+    def vercel_hosted(self):
+        return os.getenv("VERCEL") == "1" and os.getenv("VERCEL_ENV") in {"production", "preview"}
+
+    @property
+    def browser_origins(self):
+        origins = {self.app_origin.rstrip("/")} if self.app_origin else set()
+        if self.vercel_hosted:
+            domains = ["VERCEL_URL", "VERCEL_BRANCH_URL"]
+            if os.getenv("VERCEL_ENV") == "production":
+                domains.append("VERCEL_PROJECT_PRODUCTION_URL")
+            origins.update(f"https://{domain}" for key in domains if (domain := os.getenv(key)))
+            return sorted(origins)
+        return sorted(origins or {"http://localhost:5173"})
 
     @property
     def sqlalchemy_url(self):

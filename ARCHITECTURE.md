@@ -1,6 +1,8 @@
 # Twiggy and Genie architecture
 
-Twiggy serves the React build and Commerce API from one FastAPI process. PostgreSQL stores the original catalog, account and profile data, carts, confirmation snapshots, conversations, and orders. Render's Blueprint places the Docker web service and managed PostgreSQL in Singapore.
+The Docker and Render layout serves the React build and Commerce API from one FastAPI process. PostgreSQL stores the original catalog, account and profile data, carts, confirmation snapshots, conversations, and orders. Render's Blueprint places the Docker web service and managed PostgreSQL in Singapore.
+
+On Vercel, the same project serves React from `web`, the HTTP and voice API from `app`, and the bearer-authenticated MCP endpoint from `mcp`. `app` calls `mcp` through a runtime binding. See [vercel.json](vercel.json) for the public routes.
 
 ```mermaid
 flowchart LR
@@ -23,7 +25,7 @@ flowchart LR
 - Browser sessions use random opaque cookies marked HttpOnly and SameSite=Lax. The deployment sets Secure and validates browser origins for writes and WebSocket connections. Argon2 hashes passwords. PostgreSQL stores only digests of session and MCP tokens.
 - Bearer tokens identify one account. MCP tool parameters never carry an acting user ID. The browser can issue or revoke personal tokens from its profile. Genie opens an HTTP connection to the same MCP endpoint with a short-lived, user-scoped token.
 - The official Python SDK v2 supports both its 2026 protocol and the legacy handshake over stateless Streamable HTTP. Browser and Inspector clients use the same commerce transactions. [MCP ASGI mounting](https://py.sdk.modelcontextprotocol.io/run/asgi/)
-- Eval accounts are opt-in, isolated, rate limited by source IP, and expire after six hours. A maintenance task deletes expired accounts and credentials. The reverse proxy must pass trustworthy client IPs for per-IP limits. Run the supplied service with the default single worker so Genie can serialize turns per user.
+- Eval accounts are opt-in, isolated, rate limited by source IP, and expire after six hours. Authentication rejects expired accounts and credentials in every deployment. The local and Render maintenance loop deletes expired rows. Hosted Vercel needs scheduled retention cleanup. The reverse proxy must pass trustworthy client IPs for per-IP limits.
 
 ## Catalog and checkout
 
@@ -49,11 +51,11 @@ stateDiagram-v2
 
 Approval carries a preview ID tied to user, revisions, stage, five-minute expiry, and quoted total. Genie hides placement from the model's available tools. The controller accepts a dedicated UI approval or a fresh, unambiguous affirmation with the ID of the displayed preview. The microphone captures that ID when recording starts. MCP validates every approval again, including the overage and second stage. The final approval consumes the confirmation, creates an order, and clears the cart in one transaction. Payment and refunds are simulated.
 
-PostgreSQL persists a status timeline. Maintenance advances orders on the simulated schedule and catches up after downtime. Order SSE sends a new snapshot on connection and whenever it changes, so a reconnect recovers any missed status. Cancellation locks the order, applies due transitions, and accepts cancellation through ACCEPTED.
+PostgreSQL persists a status timeline. Order reads apply due transitions, including after downtime. The local and Render maintenance loop also advances orders without incoming requests. Order SSE sends a current snapshot on connection and whenever it changes, so a reconnect recovers any missed status. Cancellation locks the order, applies due transitions, and accepts cancellation through ACCEPTED.
 
 ## Genie and audio
 
-Text uses a POST SSE stream over fetch for reply deltas, tool activity, cart updates, and previews. A separate GET SSE stream provides order tracking. OpenAI receives a short conversation history and the current profile constraints. Each function call uses MCP. The last 24 chat messages and pending preview are durable.
+Text uses a POST SSE stream over fetch for reply deltas, tool activity, cart updates, and previews. A separate GET SSE stream provides order tracking. OpenAI receives a short conversation history and the current profile constraints. Each function call uses MCP. The last 24 chat messages and pending preview are durable. The in-memory Genie turn guard serializes a user's turns within a process. Keep the default single worker for local and Render runs. Vercel can serve a user's turns on different instances, while PostgreSQL locks and revision checks protect cart and checkout transactions across instances.
 
 Push-to-talk sends mono 16 kHz PCM to Deepgram Nova-3 in multilingual mode with English and Hindi hints. The browser shows interim captions. Releasing the microphone flushes finalized transcript segments as one turn through the same Genie controller. Voice replies use the same event data on the WebSocket alongside binary audio.
 

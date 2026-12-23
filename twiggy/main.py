@@ -7,18 +7,16 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
-from starlette.routing import Route
 
 from . import commerce
 from .api import api, check_origin
-from .db import Session
+from .db import Session, settings
 from .genie_api import router as genie_router
-from .mcp_server import BearerMCP, mcp
+from .mcp_server import mcp, mcp_routes
 from .voice import router as voice_router
 
 logger = logging.getLogger(__name__)
 BUILD = Path(__file__).resolve().parents[1] / "web" / "dist"
-mcp_endpoint = BearerMCP()
 
 
 async def maintain():
@@ -37,6 +35,9 @@ async def maintain():
 @asynccontextmanager
 async def lifespan(_):
     async with mcp.session_manager.run():
+        if settings.vercel_hosted:
+            yield
+            return
         maintenance = asyncio.create_task(maintain())
         try:
             yield
@@ -81,8 +82,7 @@ def health():
 
 
 # ASGI route keeps the public endpoint at /mcp, with no mandatory slash redirect.
-app.router.routes.append(Route("/mcp", mcp_endpoint))
-app.router.routes.append(Route("/mcp/", mcp_endpoint))
+app.router.routes.extend(mcp_routes())
 
 if (BUILD / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=BUILD / "assets"), name="assets")

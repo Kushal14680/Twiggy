@@ -30,7 +30,7 @@ api = APIRouter(prefix="/api")
 
 def check_origin(request):
     origin = request.headers.get("origin")
-    if origin and origin.rstrip("/") != settings.app_origin.rstrip("/"):
+    if origin and origin.rstrip("/") not in settings.browser_origins:
         raise HTTPException(403, "This origin is not allowed.")
 
 
