@@ -113,6 +113,8 @@ In the multi-sentence menu reply, browser audio started at 8.52 s and the final 
 
 ## Render deployment
 
-This first build stays local. The [Blueprint](render.yaml) defines one Singapore Docker web service and managed PostgreSQL. The pre-deploy command applies migrations and seeds the original catalog. Set the three provider secrets on the service. Enable `EVAL_ENABLED` where evaluator accounts are needed. Once deployed, open the public service URL and repeat the Inspector smoke test against its `/mcp` endpoint. Local container verification is pending Docker Desktop availability. [Render Blueprint reference](https://render.com/docs/blueprint-spec)
+This first build stays local. The [Blueprint](render.yaml) defines one Singapore Docker web service and managed PostgreSQL. The pre-deploy command applies migrations and seeds the original catalog. Set the three provider secrets on the service. Enable `EVAL_ENABLED` where evaluator accounts are needed. Once deployed, open the public service URL and repeat the Inspector smoke test against its `/mcp` endpoint. [Render Blueprint reference](https://render.com/docs/blueprint-spec)
+
+The production image built on Docker Desktop 29.10.1 and passed a smoke test against a fresh PostgreSQL 17 container. The test covered migrations, seeding, non-root startup, packaged React assets, secure cookies, bearer-token isolation, both MCP protocol eras, checkout, and cancellation.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for transport, checkout, and data-flow details.
