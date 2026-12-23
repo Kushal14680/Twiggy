@@ -27,6 +27,8 @@ export function useVoice(onEvent, onTurn) {
     const result = {
       speech_to_audio_ms: Math.round(measurement.audibleAt - measurement.endedAt),
       audio_before_model_done: measurement.audibleAt < measurement.modelDoneAt,
+      release_to_first_text_ms: Math.round(measurement.firstDeltaAt - measurement.endedAt),
+      release_to_last_text_ms: Math.round(measurement.modelDoneAt - measurement.endedAt),
     };
     window.dispatchEvent(new CustomEvent('twiggy:voice-timing', { detail: result }));
   }
@@ -75,8 +77,12 @@ export function useVoice(onEvent, onTurn) {
       if (frame.seq && frame.seq !== state.seq) return;
       if (frame.type === 'caption') return setCaption(frame.data);
       if (frame.type === 'transcript') return setCaption(frame.data);
+      if (frame.type === 'delta' && state.measurement) {
+        state.measurement.lastDeltaAt = performance.now();
+        state.measurement.firstDeltaAt ??= state.measurement.lastDeltaAt;
+      }
       if (frame.type === 'done' && state.measurement) {
-        state.measurement.modelDoneAt = performance.now();
+        state.measurement.modelDoneAt = state.measurement.lastDeltaAt ?? performance.now();
         reportTiming(state.measurement);
       }
       if (frame.type === 'error' && state.pressed) release();

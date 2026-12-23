@@ -9,6 +9,8 @@ import { Cart, Catalog, Checkout, Orders } from './Commerce';
 import { api, chat } from './api';
 import { useVoice } from './voice';
 import biryani from './assets/biryani.webp';
+import '@fontsource-variable/dm-sans';
+import '@fontsource-variable/bricolage-grotesque';
 import './styles.css';
 
 const suggestions = [
@@ -30,7 +32,7 @@ function Welcome({ onSend }) {
     <div className="welcome">
       <div className="welcome-copy">
         <div className="welcome-icon"><Sparkles size={26} strokeWidth={1.6} /></div>
-        <h1>What are you<br />craving today?</h1>
+        <h1>What are you craving today?</h1>
         <p>Tell Genie what sounds good. Include your budget, diet or how soon you want it.</p>
       </div>
       <div className="welcome-photo"><img src={biryani} alt="Hyderabadi biryani with a small bowl of raita" /></div>

@@ -1,5 +1,5 @@
 :root {
-  font-family: "DM Sans", "Segoe UI", system-ui, sans-serif;
+  font-family: "DM Sans Variable", "Segoe UI", system-ui, sans-serif;
   color: #1b332a;
   background: #f3f4eb;
   font-synthesis: none;
@@ -73,14 +73,14 @@ nav button:hover, nav button[aria-current] { background: #e6eee1; color: var(--g
   display: grid; grid-template-columns: 1.17fr 1fr; overflow: hidden;
   color: #fffcf0; background: #153b2b; border-radius: 13px;
 }
-.welcome-copy { padding: clamp(22px, 4vw, 43px); position: relative; z-index: 1; }
+.welcome-copy { padding: clamp(22px, 3.2vw, 38px); position: relative; z-index: 1; }
 .welcome-icon {
   display: grid; place-items: center; border-radius: 12px; width: 43px; height: 43px;
   background: #284f37; color: #f2d284; margin-bottom: 19px;
 }
 .welcome h1, .browse > h1 {
-  font-family: "Bricolage Grotesque", "DM Sans", "Segoe UI", system-ui, sans-serif;
-  font-size: clamp(30px, 4.1vw, 59px); line-height: .99; font-weight: 730; letter-spacing: -.07em;
+  font-family: "Bricolage Grotesque Variable", "DM Sans Variable", "Segoe UI", system-ui, sans-serif;
+  font-size: clamp(30px, 4vw, 54px); line-height: .99; font-weight: 730; letter-spacing: -.07em;
 }
 .welcome p {
   margin-top: 17px; font-size: 14px; line-height: 1.55; color: #d8e5d8; max-width: 30ch;

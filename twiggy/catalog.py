@@ -7,7 +7,8 @@ from .models import Dish, Restaurant
 from .profiles import CITY_CENTERS, normalize_allergen
 
 DESSERT = re.compile(
-    r"gulab|rasmalai|rasgulla|kheer|kulfi|halwa|ice cream|brownie|cake|jalebi|mishti|falooda", re.IGNORECASE
+    r"gulab|rasmalai|rasgulla|kheer|kulfi|halwa|ice cream|brownie|cake|jalebi|mishti|falooda|fruit custard|chikki",
+    re.IGNORECASE,
 )
 NAME_ALLERGENS = {
     "egg": r"\begg\b",

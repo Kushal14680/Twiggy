@@ -20,8 +20,8 @@ router = APIRouter(prefix="/api/genie")
 AUDIO_RATE = 24000
 CAPTURE_SECONDS = 35
 STOP = object()
-CLAUSE = re.compile(r"[.!?।,;:](?:\s+|$)|\n")
-WORDS = re.compile(r"(?:\S+\s+){6}")
+CLAUSE = re.compile(r"[.!?।,;:]\s+")
+WORDS = re.compile(r"\s*(?:\S+\s+){5}")
 STT_URL = "wss://api.deepgram.com/v1/listen?" + urlencode(
     [
         ("model", "nova-3"),
@@ -44,7 +44,7 @@ def chunks(buffer):
     """Emit complete clauses or word groups and retain the unfinished suffix."""
     ready = []
     while boundary := (CLAUSE.search(buffer) or WORDS.match(buffer)):
-        if boundary.end() < 4:
+        if not buffer[: boundary.end()].strip():
             break
         part, buffer = buffer[: boundary.end()], buffer[boundary.end() :]
         ready.append(part)
@@ -52,7 +52,13 @@ def chunks(buffer):
 
 
 def speakable(text):
-    return text.replace("₹", "rupees ").replace("×", " times ").replace("**", "").replace("`", "")
+    return (
+        text.replace("₹", "rupees ")
+        .replace("×", " times ")
+        .replace("**", "")
+        .replace("`", "")
+        .replace("\n", " ")
+    )
 
 
 async def transcribe(audio, emit):

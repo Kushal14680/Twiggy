@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from time import perf_counter
 
-from openai import AsyncOpenAI
+from openai import APIStatusError, AsyncOpenAI
 
 from . import commerce
 from .db import Session, now, settings
@@ -70,6 +70,15 @@ APPROVALS = {
     "हाँ ऑर्डर करो",
     "हाँ कन्फर्म करो",
     "हाँ कन्फर्म कर दो",
+    "हाँ order कर दो",
+    "हां order कर दो",
+    "हाँ order करो",
+    "हां order करो",
+    "haan ऑर्डर कर दो",
+    "haan order कर दो",
+    "हां confirm कर दो",
+    "हाँ confirm कर दो",
+    "order कर दो",
 }
 LIMIT_PREFIX = re.compile(
     r"(?:\b(?:under|below|within|up to|max(?:imum)?(?: of)?|budget(?: is| of| to)?|"
@@ -86,9 +95,7 @@ LIMIT_SUFFIX = re.compile(
 )
 WORD_LIMIT_PREFIX = re.compile(
     r"\b(?:under|below|within|up to|at most|budget(?: is| of| to)?|no more than|less than|"
-    r"limit(?: is| to| of)?)\s+((?:(?:one|two|three|four|five|six|seven|eight|nine|ten|"
-    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|"
-    r"thirty|forty|fifty|sixty|seventy|eighty|ninety|and|hundred|thousand)(?:\b[ -]*)+))",
+    r"limit(?: is| to| of)?)\s+(?:(?:inr|rs\.?|rupees?)\s+|₹\s*)?",
     re.IGNORECASE,
 )
 NUMBERS = {
@@ -131,12 +138,24 @@ CLEAR_LIMIT = re.compile(
 )
 
 INSTRUCTIONS = """You are Genie, the Twiggy food ordering assistant. Match the user's English or Hinglish.
-Ask one focused question if the meal or edit is unclear. If there's a specific, actionable order request,
-search and build a cart before asking for checkout approval. Recommendations alone do not change the cart.
+Ask one focused question only when a request lacks usable criteria (like "something nice") or an edit
+has no item to refer to (like "make it two" with an empty cart). Treat "order something", "get me"
+followed by any dish or meal (including "get me a light Jain lunch"), or a dish plus a serving count
+(like "chicken biryani for two") as orders. Select one verified match yourself.
+Explicit preferences such as diet, spice, price and ETA are enough to narrow an ordering request.
+For these ordering requests, call search_restaurants, add the best match at the requested quantity,
+then immediately call confirm_order in the same turn. The checkout preview is where the user can approve
+or change the selection. Do not ask them to select between equivalent restaurants before this preview.
+Treat "find", "suggest", and requests like "Jain food, gluten free" as discovery. Search and give one or
+two verified recommendations right away, without asking the user for a cuisine or changing their cart.
 Use real dish IDs, cart quantities, prices in rupees, and ETA returned by tools. Never invent an item or price.
+Say dish names exactly as the tool returns them when recommending them. Hide internal dish IDs by default.
 Consider all saved and stated dietary restrictions and allergy exclusions before recommending or editing a cart.
 Don't claim an allergy guarantee beyond the catalog. Explain missing matches and offer a verified alternative.
-For a dish unavailable by name, try a shorter query or exact restaurant name before offering an alternative.
+Never suggest relaxing an allergy exclusion. You can ask to relax price, time, or cuisine instead.
+If a dish or restaurant name yields no matches, try one shorter keyword or search using only the remaining
+compatible filters. Report the mismatch and suggest a verified substitute when possible. Ask before adding a
+substitute for a specific dish or restaurant. Never offer catalog items you have not found through tools.
 Respect the persistent order limit. Price filters are per portion, but a user's order limit is for the total.
 For multiple servings, check the total and use an appropriate per-portion search limit.
 Saved budget can be exceeded only when the later preview explicitly discloses the overage and the user approves it.
@@ -157,7 +176,7 @@ class BusyTurn(Exception):
 
 def is_approval(text):
     normalized = unicodedata.normalize("NFKC", text).casefold().strip()
-    normalized = re.sub(r"[,।.!]+$", "", normalized).strip()
+    normalized = " ".join(re.sub(r"[,।.!]+", " ", normalized).split())
     return normalized in APPROVALS
 
 
@@ -171,20 +190,23 @@ def stated_limit(text):
             value = int(match["num"].replace(",", ""))
             if 1 <= value <= 1_000_000:
                 return True, value
-    if match := WORD_LIMIT_PREFIX.search(text):
-        words = re.findall(r"[a-z]+", match[1].lower())
-        if not re.match(r"\s*(?:mins?\b|minutes?\b|hours?\b)", text[match.end() :], re.IGNORECASE):
-            total = group = 0
-            for word in words:
-                if word == "hundred":
-                    group = max(group, 1) * 100
-                elif word == "thousand":
-                    total += max(group, 1) * 1000
-                    group = 0
-                elif word in NUMBERS:
-                    group += NUMBERS[word]
-            if total + group > 0:
-                return True, total + group
+    for match in WORD_LIMIT_PREFIX.finditer(text):
+        rest = text[match.end() :].lower()
+        total = group = 0
+        while word_match := re.match(r"[a-z]+\b[ -]*", rest):
+            word = word_match.group().strip(" -")
+            if word not in NUMBERS and word not in {"and", "hundred", "thousand"}:
+                break
+            rest = rest[word_match.end() :]
+            if word == "hundred":
+                group = max(group, 1) * 100
+            elif word == "thousand":
+                total += max(group, 1) * 1000
+                group = 0
+            else:
+                group += NUMBERS.get(word, 0)
+        if total + group and not re.match(r"(?:mins?\b|minutes?\b|hours?\b)", rest):
+            return True, total + group
     return False, None
 
 
@@ -355,18 +377,21 @@ async def model_turn(client, emit, user_id, text, profile, history, hindi, usage
             "with natural clauses and spacing. Use the language of the user's utterance."
         )
     spoken_text = []
+    model = settings.openai_model
+    reasoning = {}
+    if model.startswith(("gpt-5", "gpt-6", "o")):
+        reasoning = {"include": ["reasoning.encrypted_content"], "reasoning": {"effort": "low"}}
     async with AsyncOpenAI(api_key=settings.openai_api_key.get_secret_value(), timeout=30) as openai:
         for _ in range(8):
             async with openai.responses.stream(
-                model=settings.openai_model,
+                model=model,
                 instructions=instructions,
                 input=model_input,
                 tools=tools,
                 parallel_tool_calls=False,
                 store=False,
-                include=["reasoning.encrypted_content"],
                 max_output_tokens=900,
-                reasoning={"effort": "low"},
+                **reasoning,
             ) as stream:
                 async for event in stream:
                     if event.type == "response.output_text.delta":
@@ -461,6 +486,17 @@ async def turn(user_id, emit, *, text="", presented_id=None, action=None, spoken
                     failed = True
                     await emit("error", "Genie didn't return a reply. Please try again.")
                 await emit("cart", await cart_snapshot(user_id))
+        except APIStatusError as error:
+            failed = True
+            logger.warning("OpenAI request failed: HTTP %s (%s)", error.status_code, error.code)
+            if error.code == "model_not_found":
+                await emit("error", f"The OpenAI project has no access to {settings.openai_model}.")
+            elif error.status_code in {401, 403}:
+                await emit("error", "OpenAI rejected this project's credentials or permissions.")
+            elif error.status_code == 429:
+                await emit("error", "OpenAI rate limit or quota reached. Try again after it resets.")
+            else:
+                await emit("error", "OpenAI couldn't complete this reply. Try again shortly.")
         except Exception:
             failed = True
             logger.exception("Genie turn failed")

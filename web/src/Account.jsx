@@ -99,10 +99,10 @@ export default function Account({ mode: initialMode, profile, onClose, onSaved, 
           </>}
           {mode !== 'login' && <>
             <div className="form-grid">
-              <label>Delivery city<select name="city" value={form.city} onChange={change}>
+              <label>Delivery city<select aria-label="Delivery city" name="city" value={form.city} onChange={change}>
                 {cities.map((city) => <option key={city}>{city}</option>)}
               </select></label>
-              <label>Diet<select name="diet" value={form.diet} onChange={change}>
+              <label>Diet<select aria-label="Diet" name="diet" value={form.diet} onChange={change}>
                 {Object.entries(dietName).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select></label>
             </div>
