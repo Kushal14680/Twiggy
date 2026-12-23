@@ -1,0 +1,33 @@
+[project]
+name = "twiggy-genie"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.14,<2",
+    "argon2-cffi>=23.1",
+    "email-validator>=2.2",
+    "fastapi>=0.138,<1",
+    "httpx>=0.28,<1",
+    "httpx2>=2.10,<3",
+    "mcp>=2.4,<3",
+    "openai>=2,<3",
+    "psycopg[binary]>=3.2,<4",
+    "pydantic-settings>=2.8,<3",
+    "sqlalchemy>=2.0,<3",
+    "sse-starlette>=3,<5",
+    "uvicorn[standard]>=0.34,<1",
+    "websockets>=15,<17",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
