@@ -2,7 +2,7 @@
 
 The Docker and Render layout serves the React build and Commerce API from one FastAPI process. PostgreSQL stores the original catalog, account and profile data, carts, confirmation snapshots, conversations, and orders. Render's Blueprint places the Docker web service and managed PostgreSQL in Singapore.
 
-On Vercel, the same project serves React from `web`, the HTTP and voice API from `app`, and the bearer-authenticated MCP endpoint from `mcp`. `app` calls `mcp` through a runtime binding. See [vercel.json](vercel.json) for the public routes.
+On Vercel, the same project serves React from `web`, the HTTP and voice API from `app`, and the bearer-authenticated MCP endpoint from `mcp`. `app` calls `mcp` through a runtime binding. Both Python services connect to Supabase PostgreSQL through its transaction pooler. Supabase applies the schema and initial catalog from SQL migrations in GitHub. See [vercel.json](vercel.json) for the public routes and the [deployment setup](README.md#supabase-database-and-github-deployments) for the GitHub connection.
 
 ```mermaid
 flowchart LR

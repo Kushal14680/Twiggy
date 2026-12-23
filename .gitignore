@@ -15,3 +15,5 @@ coverage/
 .DS_Store
 
 .vercel/
+/supabase/.branches/
+/supabase/.temp/

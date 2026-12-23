@@ -4,7 +4,9 @@ from datetime import UTC, datetime
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.pool import NullPool
 
 
 class Settings(BaseSettings):
@@ -52,8 +54,16 @@ class Settings(BaseSettings):
         return self.database_url
 
 
+def create_database_engine(sqlalchemy_url):
+    url = make_url(sqlalchemy_url)
+    if url.port == 6543 and (url.host or "").endswith(".pooler.supabase.com"):
+        # Supavisor handles pooling and its transaction mode cannot use prepared statements.
+        return create_engine(url, poolclass=NullPool, connect_args={"prepare_threshold": None})
+    return create_engine(url, pool_pre_ping=True)
+
+
 settings = Settings()
-engine = create_engine(settings.sqlalchemy_url, pool_pre_ping=True)
+engine = create_database_engine(settings.sqlalchemy_url)
 Session = sessionmaker(engine, expire_on_commit=False)
 
 

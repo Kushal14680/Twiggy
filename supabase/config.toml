@@ -1,0 +1,4 @@
+project_id = "twiggy"
+
+[db.seed]
+enabled = false

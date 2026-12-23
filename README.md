@@ -115,7 +115,13 @@ In the multi-sentence menu reply, browser audio started at 8.52 s and the final 
 
 Set the Vercel project's Root Directory to the repository root. [vercel.json](vercel.json) routes `/api/*` and `/healthz` to the FastAPI `app` service, `/mcp` to the bearer-authenticated `mcp` service, and pages and assets to the Vite `web` service. Browser requests use the shared origin, including Genie’s WebSocket. Genie calls the MCP HTTP endpoint through `TWIGGY_MCP_SERVICE_URL`, which Vercel injects into `app` at runtime. Leave that variable unset in project configuration. [Vercel Services](https://vercel.com/docs/services), [service bindings](https://vercel.com/docs/services/bindings)
 
-Set `DATABASE_URL` to the same PostgreSQL database for both Python services and configure the provider keys as project environment variables. Apply the migrations and seed from the repository root against the target database before routing traffic to it. Do that once per target environment using the setup commands above, outside the Vercel service builds. Set `APP_ORIGIN` if serving a custom domain. Vercel's system environment variables allow the deployment and branch URLs by default. Leave `COOKIE_SECURE` enabled for hosted traffic.
+### Supabase database and GitHub deployments
+
+1. In a new Supabase project, open **Project Settings → Integrations → GitHub Integration** and authorize the Twiggy repository. Set **Working directory** to `.` and enable **Deploy to production** for `main`. [Supabase GitHub integration](https://supabase.com/docs/guides/deployment/branching/github-integration)
+2. Supabase applies the pending [SQL migrations](supabase/migrations) on pushes to `main`. The first migration creates Twiggy's tables and restricts Data API access. The next loads the original 120 restaurants and 3,000 dishes. Wait for the Supabase migration step to succeed before sending traffic to the database. For future schema changes, commit a new Supabase migration and the corresponding Alembic change for local and Render databases.
+3. In Supabase **Connect**, copy the **Transaction pooler** URI on port `6543`, fill in the database password, and add `sslmode=require` to the URI query parameters. Set it as Vercel's **Production** `DATABASE_URL` so both Python services use it. Configure the provider keys as project environment variables, then redeploy and verify `/healthz` and signup. [Supabase connection strings](https://supabase.com/docs/guides/database/connecting-to-postgres)
+
+Set `APP_ORIGIN` if serving a custom domain. Vercel's system environment variables allow the deployment and branch URLs by default. Leave `COOKIE_SECURE` enabled for hosted traffic.
 
 To run the same service routes locally after installing dependencies and preparing a development database, run:
 
