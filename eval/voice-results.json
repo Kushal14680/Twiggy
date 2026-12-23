@@ -1,0 +1,75 @@
+{
+  "samples": [
+    {
+      "speech_to_audio_ms": 1174,
+      "audio_before_model_done": false,
+      "release_to_first_text_ms": 647,
+      "release_to_last_text_ms": 647,
+      "language": "English",
+      "approval_stage": 1,
+      "checkout_run": 1
+    },
+    {
+      "speech_to_audio_ms": 1158,
+      "audio_before_model_done": false,
+      "release_to_first_text_ms": 630,
+      "release_to_last_text_ms": 630,
+      "language": "Hinglish",
+      "approval_stage": 2,
+      "checkout_run": 1
+    },
+    {
+      "speech_to_audio_ms": 885,
+      "audio_before_model_done": false,
+      "release_to_first_text_ms": 462,
+      "release_to_last_text_ms": 462,
+      "language": "English",
+      "approval_stage": 1,
+      "checkout_run": 2
+    },
+    {
+      "speech_to_audio_ms": 929,
+      "audio_before_model_done": false,
+      "release_to_first_text_ms": 490,
+      "release_to_last_text_ms": 490,
+      "language": "Hinglish",
+      "approval_stage": 2,
+      "checkout_run": 2
+    },
+    {
+      "speech_to_audio_ms": 996,
+      "audio_before_model_done": false,
+      "release_to_first_text_ms": 516,
+      "release_to_last_text_ms": 516,
+      "language": "English",
+      "approval_stage": 1,
+      "checkout_run": 3
+    },
+    {
+      "speech_to_audio_ms": 1225,
+      "audio_before_model_done": false,
+      "release_to_first_text_ms": 761,
+      "release_to_last_text_ms": 761,
+      "language": "Hinglish",
+      "approval_stage": 2,
+      "checkout_run": 3
+    }
+  ],
+  "model_menu_sample": {
+    "speech_to_audio_ms": 8516,
+    "audio_before_model_done": true,
+    "release_to_first_text_ms": 8208,
+    "release_to_last_text_ms": 9895,
+    "language": "English"
+  },
+  "median_ms": 1077.0,
+  "p95_ms": 1225,
+  "method": "Chromium with synthetic microphone fixtures and live Deepgram, OpenAI, and Cartesia. Time zero is mic release.",
+  "interruption_checks_passed": 3,
+  "all_samples": {
+    "count": 7,
+    "median_ms": 1158,
+    "p95_ms": 8516
+  },
+  "model": "gpt-5.4-mini"
+}
