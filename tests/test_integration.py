@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from scripts.evaluate import events, payloads
-from twiggy.db import Session, now
+from twiggy.db import Session, now, settings
 from twiggy.mcp_server import connect_mcp
 from twiggy.models import Confirmation, Credential, Order, User
 from twiggy.security import digest
@@ -179,6 +179,39 @@ def test_preview_staleness_ownership_and_concurrent_checkout():
                     order.created_at -= timedelta(seconds=16)
                 assert (await call(client, "track_order", order_id=order_id))["status"] == "ACCEPTED"
                 assert (await call(client, "cancel_order", order_id=order_id))["status"] == "CANCELLED"
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(not settings.openai_api_key.get_secret_value(), reason="Requires a configured Genie model")
+def test_genie_adds_another_dish_and_then_another_serving():
+    async def run():
+        async with httpx.AsyncClient(base_url=BASE, timeout=35) as api:
+            token = await create(api)
+            async with mcp(token) as client:
+                await call(client, "add_to_cart", dish_id="D0001")
+
+                first = await events(api, token, {"text": "Add one regular Idli Sambar to my cart too."})
+                cart = await call(client, "get_cart")
+                assert cart["restaurant_id"] == "R001"
+                items = {item["dish_id"]: item["quantity"] for item in cart["items"]}
+                assert items.pop("D0001") == 1
+                assert len(items) == 1
+                dish_id, quantity = items.popitem()
+                assert dish_id in {"D0013", "D0022"} and quantity == 1
+
+                second = await events(api, token, {"text": "Add one more of that same Idli Sambar."})
+                for stream in (first, second):
+                    assert not payloads(stream, "order")
+                    assert not any(
+                        tool.get("result", {}).get("error") == "mixed_restaurants"
+                        for tool in payloads(stream, "tool")
+                    )
+                cart = await call(client, "get_cart")
+                assert {item["dish_id"]: item["quantity"] for item in cart["items"]} == {
+                    "D0001": 1,
+                    dish_id: 2,
+                }
 
     asyncio.run(run())
 

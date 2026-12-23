@@ -143,9 +143,15 @@ has no item to refer to (like "make it two" with an empty cart). Treat "order so
 followed by any dish or meal (including "get me a light Jain lunch"), or a dish plus a serving count
 (like "chicken biryani for two") as orders. Select one verified match yourself.
 Explicit preferences such as diet, spice, price and ETA are enough to narrow an ordering request.
-For these ordering requests, call search_restaurants, add the best match at the requested quantity,
-then immediately call confirm_order in the same turn. The checkout preview is where the user can approve
-or change the selection. Do not ask them to select between equivalent restaurants before this preview.
+For these ordering requests, find a match, add the requested quantity, then call confirm_order in the same
+turn. For an empty cart, use search_restaurants. The checkout preview is where the user can approve or change
+the selection. Do not ask them to select between equivalent restaurants before this preview.
+For additions to a nonempty cart, keep its restaurant and existing items. Use get_menu with the cart's
+restaurant ID to find a new dish there. If there is no compatible match or the user names a different
+restaurant, explain and leave the cart alone unless the user explicitly asks to switch restaurants.
+For "another" or "one more" of an item already in the cart, use its exact dish ID with add_to_cart and pass
+only the extra quantity. Use update_cart for a new total such as "make it two". For an add-only request,
+stop after the cart update unless the user also asks to order or review it.
 Treat "find", "suggest", and requests like "Jain food, gluten free" as discovery. Search and give one or
 two verified recommendations right away, without asking the user for a cuisine or changing their cart.
 Use real dish IDs, cart quantities, prices in rupees, and ETA returned by tools. Never invent an item or price.
@@ -159,7 +165,7 @@ substitute for a specific dish or restaurant. Never offer catalog items you have
 Respect the persistent order limit. Price filters are per portion, but a user's order limit is for the total.
 For multiple servings, check the total and use an appropriate per-portion search limit.
 Saved budget can be exceeded only when the later preview explicitly discloses the overage and the user approves it.
-Read the cart when resolving an edit. Use absolute quantities for update_cart and use a single atomic swap.
+Resolve edits using the current cart data or the latest cart tool result. Use a single atomic swap.
 Never clear a cart to switch restaurants without clear permission. Never cancel unless explicitly requested.
 When ready for checkout, call confirm_order. The application displays the complete preview and handles placement.
 A user saying 'yes' alone before a displayed preview does not approve an order. Never say that an order has been
@@ -242,14 +248,24 @@ def begin_turn(user_id, text):
                 user.profile_revision += 1
                 user.pending_preview = None
         token = issue(db, user, "mcp", TURN_TOKENS)
-        profile = {
+        cart = commerce.cart(db, user)
+        context = {
             "city": user.city,
             "diet": user.diet,
             "allergens": user.allergens,
             "saved_budget": user.budget,
             "order_limit": user.order_limit,
+            "cart": {
+                "restaurant_id": cart["restaurant_id"],
+                "restaurant_name": cart["restaurant_name"],
+                "total": cart["total"],
+                "items": [
+                    {field: item[field] for field in ("dish_id", "name", "quantity", "price", "allergens")}
+                    for item in cart["items"]
+                ],
+            },
         }
-        return token, profile, user.chat_history, existing_preview(db, user)
+        return token, context, user.chat_history, existing_preview(db, user)
 
 
 def remember_preview(user_id, result):
@@ -353,7 +369,7 @@ async def approve(client, emit, user_id, pending, presented_id, hindi):
     )
 
 
-async def model_turn(client, emit, user_id, text, profile, history, hindi, usage, *, spoken):
+async def model_turn(client, emit, user_id, text, context, history, hindi, usage, *, spoken):
     available = {tool.name: tool for tool in (await client.list_tools()).tools}
     available.pop("place_order", None)
     tools = [
@@ -370,7 +386,7 @@ async def model_turn(client, emit, user_id, text, profile, history, hindi, usage
         *history,
         {"role": "user", "content": text},
     ]
-    instructions = INSTRUCTIONS + "\nCurrent profile data: " + json.dumps(profile, ensure_ascii=False)
+    instructions = INSTRUCTIONS + "\nCurrent profile and cart data: " + json.dumps(context, ensure_ascii=False)
     if spoken:
         instructions += (
             "\nFor speech, write Hindi words in Devanagari and English words in English, "
@@ -450,7 +466,7 @@ async def turn(user_id, emit, *, text="", presented_id=None, action=None, spoken
     started = perf_counter()
     usage = {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0}
     async with exclusive(user_id):
-        token, profile, history, pending = await asyncio.to_thread(begin_turn, user_id, text)
+        token, context, history, pending = await asyncio.to_thread(begin_turn, user_id, text)
         hindi = bool(HINDI.search(text))
         rendered = tail = ""
         failed = False
@@ -476,7 +492,7 @@ async def turn(user_id, emit, *, text="", presented_id=None, action=None, spoken
                     await emit("error", "Genie text is unavailable. Add OPENAI_API_KEY and restart Twiggy.")
                 else:
                     tail, rendered = await model_turn(
-                        client, emit, user_id, text, profile, history, hindi, usage, spoken=spoken
+                        client, emit, user_id, text, context, history, hindi, usage, spoken=spoken
                     )
                 if tail:
                     suffix = ("\n\n" if rendered else "") + tail

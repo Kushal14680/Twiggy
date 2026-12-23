@@ -91,7 +91,7 @@ async def get_menu(restaurant_id: ShortText) -> dict[str, Any]:
 
 @mcp.tool()
 async def add_to_cart(dish_id: ShortText, quantity: Quantity = 1) -> dict[str, Any]:
-    """Add a quantity of one dish to the active cart. The cart holds dishes from one restaurant."""
+    """Add the given quantity to the dish's existing quantity. The cart holds dishes from one restaurant."""
     return await run(commerce.update, dish_id, quantity, increment=True, lock=True)
 
 
