@@ -89,11 +89,14 @@ export function useVoice(onEvent, onTurn) {
       if (frame.type !== 'voice_end') callbacks.current.onEvent(frame.type, frame.data);
     };
     state.connecting = new Promise((resolve, reject) => {
+      const timeout = window.setTimeout(() => socket.close(), 5000);
       socket.onopen = () => {
+        window.clearTimeout(timeout);
         state.connecting = null;
         resolve(socket);
       };
       socket.onclose = () => {
+        window.clearTimeout(timeout);
         state.connecting = null;
         reject(new Error('Voice connection closed. Try again.'));
       };
@@ -108,7 +111,7 @@ export function useVoice(onEvent, onTurn) {
     state.pressed = true;
     const seq = ++state.seq;
     stopPlayback();
-    setCaption('');
+    setCaption('Starting microphone…');
     setHeld(true);
     state.measurement = {};
     if (state.socket?.readyState === WebSocket.OPEN) {
@@ -125,9 +128,8 @@ export function useVoice(onEvent, onTurn) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
-      state.recording = { stream, seq };
-      const socket = await getSocket();
-      if (!state.pressed || state.seq !== seq) return;
+      const recording = { stream, seq, frames: [] };
+      state.recording = recording;
       state.worklet ??= state.context.audioWorklet.addModule(worklet);
       await state.worklet;
       if (!state.pressed || state.seq !== seq) return;
@@ -136,13 +138,23 @@ export function useVoice(onEvent, onTurn) {
       const silence = state.context.createGain();
       silence.gain.value = 0;
       input.connect(processor).connect(silence).connect(state.context.destination);
-      Object.assign(state.recording, { input, processor, silence, started: true });
-      processor.port.onmessage = (event) => {
-        if (state.pressed && state.seq === seq && socket.readyState === WebSocket.OPEN) socket.send(event.data);
+      Object.assign(recording, { input, processor, silence });
+      processor.port.onmessage = ({ data }) => {
+        if (state.recording !== recording) return;
+        if (!recording.socket) recording.frames.push(data);
+        else if (recording.socket.readyState === WebSocket.OPEN) recording.socket.send(data);
       };
+      setCaption('');
       callbacks.current.onTurn();
-      socket.send(JSON.stringify({ type: 'start', seq, presented_id: presentedId }));
       state.stopTimer = window.setTimeout(release, 34000);
+
+      const socket = await getSocket();
+      if (state.seq !== seq) return;
+      recording.socket = socket;
+      socket.send(JSON.stringify({ type: 'start', seq, presented_id: presentedId }));
+      for (const frame of recording.frames) socket.send(frame);
+      recording.frames.length = 0;
+      if (state.recording !== recording) socket.send(JSON.stringify({ type: 'end', seq }));
     } catch (error) {
       if (state.seq !== seq) return;
       release();
@@ -158,14 +170,17 @@ export function useVoice(onEvent, onTurn) {
     window.clearTimeout(state.stopTimer);
     const recording = state.recording;
     state.recording = null;
+    if (!recording?.processor) setCaption('');
     if (!recording) return;
     recording.stream.getTracks().forEach((track) => track.stop());
     recording.input?.disconnect();
     recording.processor?.disconnect();
     recording.silence?.disconnect();
-    if (recording.started && state.socket?.readyState === WebSocket.OPEN) {
+    if (recording.processor) {
       state.measurement.endedAt = performance.now();
-      state.socket.send(JSON.stringify({ type: 'end', seq: recording.seq }));
+      if (recording.socket?.readyState === WebSocket.OPEN) {
+        recording.socket.send(JSON.stringify({ type: 'end', seq: recording.seq }));
+      }
     }
   }
 
