@@ -32,11 +32,12 @@ function Welcome({ onSend }) {
   return <>
     <div className="welcome">
       <div className="welcome-copy">
-        <div className="welcome-icon"><Sparkles size={26} strokeWidth={1.6} /></div>
         <h1>What are you craving today?</h1>
         <p>Tell Genie what sounds good. Include your budget, diet or how soon you want it.</p>
       </div>
-      <div className="welcome-photo"><img src={biryani} alt="Hyderabadi biryani with a small bowl of raita" /></div>
+      <div className="welcome-photo">
+        <img src={biryani} width="1120" height="747" alt="Hyderabadi biryani with a small bowl of raita" />
+      </div>
     </div>
     <div className="suggestions">
       {suggestions.map(({ icon: Icon, label, message }) =>
@@ -232,7 +233,7 @@ function App() {
         <button className="wordmark" onClick={() => setTab('genie')} aria-label="Twiggy home">
           <span><ChefHat size={23} strokeWidth={1.7} /></span>Twiggy
         </button>
-        <nav aria-label="Main navigation">
+        <nav className="site-nav" aria-label="Main navigation">
           {[['genie', 'Genie', Sparkles], ['browse', 'Browse', Compass], ['orders', 'Orders', ShoppingBag]].map(
             ([key, label, Icon]) => <button key={key} aria-current={tab === key ? 'page' : undefined}
               onClick={() => { setTab(key); setError(''); }}><Icon size={16} />{label}</button>,
@@ -263,7 +264,7 @@ function App() {
               {busy && trace.length === 0 && <p className="working">{busy === 'voice' ? 'Listening for your turn…' : 'Genie is working…'}</p>}
             </div>
             {trace.length > 0 && <details className="trace" open={!!busy || undefined}>
-              <summary><span className="trace-dot" /> Genie activity <span>{trace.length}</span></summary>
+              <summary>Genie activity <span>{trace.length}</span></summary>
               <ul>{trace.map((entry) => <li key={entry.id}>
                 <span>{toolLabels[entry.name] || entry.name}</span>
                 <small>{entry.phase === 'start' ? 'Working…' : entry.result?.error ? entry.result.message : 'Done'}</small>

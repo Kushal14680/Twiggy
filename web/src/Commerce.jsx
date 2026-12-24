@@ -7,7 +7,6 @@ export function Cart({ cart, edit, review, clearLimit, busy, profile }) {
   return (
     <section className="cart-panel">
       <div className="cart-title">
-        <div className="cart-glyph"><ShoppingBag size={20} strokeWidth={1.8} /></div>
         <h2>Your cart</h2>
         <span className="cart-count">{items.reduce((total, item) => total + item.quantity, 0)}</span>
       </div>
