@@ -1,3 +1,4 @@
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -22,24 +23,67 @@ ALLERGENS = {
     "fish",
     "sesame",
 }
+ALLERGEN_ALIASES = {
+    "peanuts": "peanut",
+    "groundnut": "peanut",
+    "groundnuts": "peanut",
+    "nuts": "tree_nut",
+    "tree_nuts": "tree_nut",
+    "milk": "dairy",
+    "eggs": "egg",
+    "soya": "soy",
+    "wheat": "gluten",
+    "prawns": "shellfish",
+    "shrimp": "shellfish",
+}
+DIET_LEVEL = {"nonveg": 0, "egg": 1, "eggetarian": 1, "veg": 2, "jain": 3}
+ALLERGEN_TERM = r"\b(?:" + "|".join(
+    re.escape(name.replace("_", " ")) for name in sorted(ALLERGENS | ALLERGEN_ALIASES.keys(), key=len, reverse=True)
+) + r")\b"
+ALLERGEN_LIST = re.compile(
+    r"\b(?:no|without|avoid|allergic to|allergy to|bina)\s+"
+    rf"(?P<allergens>{ALLERGEN_TERM}(?:\s*(?:,\s*(?:and\s+)?|\band\b\s*|\bor\b\s*){ALLERGEN_TERM})*)"
+)
+ALLERGEN_SUFFIX = re.compile(rf"(?P<allergen>{ALLERGEN_TERM})(?:[-\s]+free|\s+allergy\b)")
+DIET_TERM = re.compile(r"\b(jain|vegetarian|veg|eggetarian)\b")
+NEGATED_DIET = re.compile(r"(?:\bnon[- ]?|\b(?:not|no)\s+(?:an?\s+)?)$")
+NEGATED_RESTRICTION = re.compile(r"\b(?:not|never|don['’]t|do not)\s+$")
 
 
 def normalize_allergen(value: str) -> str:
     name = value.lower().strip().replace("-", "_").replace(" ", "_")
-    alias = {
-        "peanuts": "peanut",
-        "groundnut": "peanut",
-        "groundnuts": "peanut",
-        "nuts": "tree_nut",
-        "tree_nuts": "tree_nut",
-        "milk": "dairy",
-        "eggs": "egg",
-        "soya": "soy",
-        "wheat": "gluten",
-        "prawns": "shellfish",
-        "shrimp": "shellfish",
-    }
-    return alias.get(name, name)
+    return ALLERGEN_ALIASES.get(name, name)
+
+
+def stricter_diet(first, second):
+    return max(first, second, key=DIET_LEVEL.__getitem__)
+
+
+def effective_diet(user):
+    return stricter_diet(user.diet, (user.order_restrictions or {}).get("diet", "nonveg"))
+
+
+def effective_allergens(user):
+    return set(user.allergens) | set((user.order_restrictions or {}).get("allergens", ()))
+
+
+def stated_restrictions(text, current):
+    text = text.casefold()
+    restrictions = dict(current or {})
+    allergens = set(restrictions.get("allergens", ()))
+    for match in ALLERGEN_LIST.finditer(text):
+        if not NEGATED_RESTRICTION.search(text[: match.start()]):
+            allergens.update(normalize_allergen(name) for name in re.findall(ALLERGEN_TERM, match["allergens"]))
+    for match in ALLERGEN_SUFFIX.finditer(text):
+        if not NEGATED_RESTRICTION.search(text[: match.start()]):
+            allergens.add(normalize_allergen(match["allergen"]))
+    if allergens:
+        restrictions["allergens"] = sorted(allergens)
+    for match in DIET_TERM.finditer(text):
+        if not NEGATED_DIET.search(text[: match.start()]):
+            diet = {"vegetarian": "veg", "eggetarian": "egg"}.get(match[0], match[0])
+            restrictions["diet"] = stricter_diet(restrictions.get("diet", "nonveg"), diet)
+    return restrictions or None
 
 
 class Profile(BaseModel):

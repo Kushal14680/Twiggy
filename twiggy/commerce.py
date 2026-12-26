@@ -6,6 +6,7 @@ from sqlalchemy import delete, select
 from .catalog import declared_allergens, dish_view, fits_diet
 from .db import Session, now
 from .models import CartLine, Confirmation, Credential, Dish, Order, RateBucket, Restaurant, User
+from .profiles import effective_allergens, effective_diet
 
 HIGH_VALUE = 2_000
 CONFIRMATION_TTL = timedelta(minutes=5)
@@ -61,6 +62,7 @@ def cart(db, user):
         "revision": user.cart_revision,
         "saved_budget": user.budget,
         "order_limit": user.order_limit,
+        "order_restrictions": user.order_restrictions,
         "above_saved_budget": user.budget is not None and total > user.budget,
     }
 
@@ -70,9 +72,9 @@ def validate_dish(user, dish, restaurant):
         raise CommerceError("restaurant_closed", "This restaurant is closed.", 409)
     if restaurant.city != user.city:
         raise CommerceError("outside_delivery_city", "This restaurant is outside your delivery city.")
-    if not fits_diet(dish, user.diet):
-        raise CommerceError("diet_conflict", "This dish conflicts with your saved diet.")
-    if conflict := declared_allergens(dish).intersection(user.allergens):
+    if not fits_diet(dish, effective_diet(user)):
+        raise CommerceError("diet_conflict", "This dish conflicts with your dietary restrictions.")
+    if conflict := declared_allergens(dish).intersection(effective_allergens(user)):
         raise CommerceError(
             "allergen_conflict", f"This dish conflicts with your allergens ({', '.join(sorted(conflict))})."
         )
@@ -246,6 +248,7 @@ def place(db, user, confirmation_id, approved, approve_budget_overage=False):
     db.execute(delete(CartLine).where(CartLine.user_id == user.id))
     user.cart_revision += 1
     user.pending_preview = None
+    user.order_restrictions = None
     return order_view(order)
 
 
@@ -274,6 +277,28 @@ def track(db, user, order_id=None):
     order = find_order(db, user, order_id, lock=True)
     advance(order, now())
     return order_view(order)
+
+
+def usual_order(db, user):
+    orders = db.scalars(
+        select(Order)
+        .join(Restaurant, Order.restaurant_id == Restaurant.id)
+        .where(Order.user_id == user.id, Order.status == "DELIVERED", Restaurant.city == user.city)
+        .order_by(Order.created_at.desc(), Order.id.desc())
+        .limit(20)
+    )
+    seen = set()
+    for order in orders:
+        items = tuple(sorted((item["dish_id"], item["quantity"]) for item in order.items))
+        key = (order.restaurant_id, items)
+        if key in seen:
+            return {
+                "restaurant_id": order.restaurant_id,
+                "restaurant_name": order.restaurant_name,
+                "items": [{"dish_id": dish_id, "quantity": quantity} for dish_id, quantity in items],
+            }
+        seen.add(key)
+    return None
 
 
 def cancel(db, user, order_id=None):

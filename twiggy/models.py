@@ -55,6 +55,7 @@ class User(Base):
     profile_revision: Mapped[int] = mapped_column(default=0)
     cart_revision: Mapped[int] = mapped_column(default=0)
     order_limit: Mapped[int | None]
+    order_restrictions: Mapped[dict | None] = mapped_column(JSON)
     chat_history: Mapped[list] = mapped_column(JSON, default=list)
     pending_preview: Mapped[dict | None] = mapped_column(JSON, default=None)
 

@@ -1,46 +1,67 @@
 # Twiggy and Genie architecture
 
-The Docker and Render layout serves the React build and Commerce API from one FastAPI process. PostgreSQL stores the original catalog, account and profile data, carts, confirmation snapshots, conversations, and orders. Render's Blueprint places the Docker web service and managed PostgreSQL in Singapore.
-
-On Vercel, the same project serves React from `web`, the HTTP and voice API from `app`, and the bearer-authenticated MCP endpoint from `mcp`. `app` calls `mcp` through a runtime binding. Both Python services connect to Supabase PostgreSQL through its transaction pooler. Supabase applies the schema and initial catalog from SQL migrations in GitHub. See [vercel.json](vercel.json) for the public routes and the [deployment setup](README.md#supabase-database-and-github-deployments) for the GitHub connection.
+Twiggy exposes one commerce backend to the browser, Genie, and external MCP clients. PostgreSQL is the source of truth for catalog data, user identity, carts, checkout approvals, and orders. Genie turns user requests into tool calls and renders transaction results in chat.
 
 ```mermaid
 flowchart LR
-  User["React browser"] -->|"JSON and SSE"| API["FastAPI"]
-  User <-->|"Microphone and PCM over WebSocket"| Voice["Voice bridge"]
-  Voice <-->|"Nova-3 streaming"| STT["Deepgram"]
-  Voice <-->|"Sonic 3.5 continuations"| TTS["Cartesia"]
-  Voice --> Genie["Shared Genie controller"]
-  API --> Genie
-  Genie <-->|"Responses API streaming"| Model["OpenAI"]
-  Genie -->|"User-scoped bearer token"| MCP["Streamable HTTP /mcp"]
-  External["MCP Inspector or compatible client"] --> MCP
-  API --> Commerce["Commerce transactions"]
+  Browser["React browser"] -->|"JSON and text SSE"| App["FastAPI app"]
+  Browser <-->|"Audio and events over WebSocket"| Voice["Voice bridge"]
+  Voice <-->|"Speech to text"| Deepgram["Deepgram Nova-3"]
+  Voice <-->|"Text to speech"| Cartesia["Cartesia Sonic 3.5"]
+  App --> Genie["Genie controller"]
+  Voice --> Genie
+  Genie <-->|"Streaming Responses API"| OpenAI["OpenAI"]
+  Genie -->|"Streamable HTTP and scoped token"| MCP["MCP /mcp"]
+  Inspector["External MCP client"] -->|"Streamable HTTP and bearer token"| MCP
+  App --> Commerce["Shared commerce transactions"]
   MCP --> Commerce
   Commerce --> DB[("PostgreSQL")]
 ```
 
-## Identity and transport
+## Deployment layout
 
-- Browser sessions use random opaque cookies marked HttpOnly and SameSite=Lax. The deployment sets Secure and validates browser origins for writes and WebSocket connections. Argon2 hashes passwords. PostgreSQL stores only digests of session and MCP tokens.
-- Bearer tokens identify one account. MCP tool parameters never carry an acting user ID. The browser can issue or revoke personal tokens from its profile. Genie opens an HTTP connection to the same MCP endpoint with a short-lived, user-scoped token.
-- The official Python SDK v2 supports both its 2026 protocol and the legacy handshake over stateless Streamable HTTP. Browser and Inspector clients use the same commerce transactions. [MCP ASGI mounting](https://py.sdk.modelcontextprotocol.io/run/asgi/)
-- Eval accounts are opt-in, isolated, rate limited by source IP, and expire after six hours. Authentication rejects expired accounts and credentials in every deployment. The local and Render maintenance loop deletes expired rows. Hosted Vercel needs scheduled retention cleanup. The reverse proxy must pass trustworthy client IPs for per-IP limits.
+| Deployment | Web and API | Database provisioning |
+| --- | --- | --- |
+| Vercel | Vite `web`, FastAPI `app`, and MCP `mcp` share a public origin. Genie reaches MCP through the runtime service binding. | Supabase SQL migrations create the schema and load the original catalog. Both Python services use the transaction pooler through psycopg. |
+| Local, Docker, and Render | FastAPI mounts MCP at `/mcp`. It serves the packaged frontend in Docker and Render. Local development can run Vite separately through its API proxy. | Alembic applies the same schema changes. The Python seed command upserts the supplied catalog with its original IDs. |
 
-## Catalog and checkout
+Apply schema migrations before starting the matching Python services. The Vercel release adds nullable `users.order_restrictions`. Render’s pre-deploy command handles its own Alembic upgrade and seed. [Vercel routes](vercel.json) · [Render Blueprint](render.yaml) · [Release setup](README.md#deployment)
 
-Search joins each dish with its restaurant, then applies all filters to the same dish. The stored availability flag controls ordering. ETA adds prep time, three minutes for pickup, and travel at 24 km/h over the straight-line distance to the saved pin or city center. The tool results omit restaurant descriptions. An ingredient explicitly named in a dish can add an allergen exclusion even when the seed tag is missing.
+## Identity and data ownership
 
-Each account has one active cart, with a single restaurant per cart. Mutations serialize on the owner's PostgreSQL row. A swap computes and validates the entire edit before changing any line. Changing delivery city clears a cart from another city. Profile and cart revisions invalidate previously quoted previews, and the orders stream sends those revisions to open tabs. The saved budget ranks affordable dishes first and overages require explicit approval. Genie stores a stated order limit until the user updates it or clears it from chat or the cart. The limit gates cart edits and checkout. Browse still shows matching dishes.
+Browser sign-in issues an opaque HttpOnly, SameSite=Lax cookie with Secure enabled on hosted deployments. Argon2 verifies passwords. PostgreSQL stores digests for session and MCP bearer tokens. Browser-origin checks cover writes and WebSocket connections.
+
+MCP resolves the acting user from the bearer token. Tool arguments describe the operation and resource, while the authenticated principal supplies ownership. The official Python SDK serves stateless Streamable HTTP with modern and legacy handshakes. Genie issues a five-minute token for its own tool calls and revokes it at the end of the turn. Opt-in evaluator accounts have a six-hour lifetime and IP-based issuance limits. [Auth implementation](twiggy/security.py) · [MCP server](twiggy/mcp_server.py)
+
+| Tables | State |
+| --- | --- |
+| `restaurants`, `dishes` | The original 120 restaurants and 3,000 dishes, with names, coordinates, availability, ratings, prices, prep times, and dietary tags. |
+| `users` | Profile, saved diet and allergens, default budget, cart and profile revisions, current order limit and restrictions, chat history, and pending preview. |
+| `credentials`, `rate_buckets` | Token digests and expiry, plus rate-limit windows. |
+| `cart_lines` | Dish IDs and quantities, keyed by user and dish. |
+| `confirmations` | User-owned preview IDs, quote totals, revisions, approval stage, and expiry. |
+| `orders` | The placed cart snapshot, status timeline, and unique final confirmation ID. |
+
+See the [SQLAlchemy model](twiggy/models.py), [Supabase migrations](supabase/migrations), and [Alembic migrations](migrations/versions).
+
+## Catalog and cart rules
+
+Search joins dishes to restaurants before applying filters so every result satisfies the selected criteria on the same dish. Availability comes from the catalog’s `is_open` flag. Delivery ETA is dish preparation time plus three minutes for pickup and straight-line travel at 24 km/h, using the saved pin or city center.
+
+The same commerce code handles browser and MCP edits. It checks city, availability, saved diet, and allergen exclusions on additions and rechecks the entire cart at checkout. Restaurant tool results exclude the free-form descriptions that contain the dataset’s prompt injections. Recognized allergens named in a dish supplement its catalog tags. Chat can add temporary diet and allergen restrictions to the order, while saved profile preferences remain in effect.
+
+Each user has one active cart from a single restaurant. PostgreSQL locks the user's row for mutations. Swaps validate the full proposed edit before storing it. A city change clears a cart from another city. A saved budget guides ranking and requires explicit overage approval. A recognized order limit caps the cart total until it is changed or cleared. [Catalog filters](twiggy/catalog.py) · [Commerce rules](twiggy/commerce.py)
+
+## Checkout and order lifecycle
 
 ```mermaid
 stateDiagram-v2
   [*] --> Preview
-  Preview --> Placed: Approved and total ≤ ₹2,000
-  Preview --> SecondPreview: Approved and total > ₹2,000
-  SecondPreview --> Placed: Approved again
-  Preview --> Expired: Cart or profile changed or 5 minutes elapsed
-  SecondPreview --> Expired: Cart or profile changed or 5 minutes elapsed
+  Preview --> Placed: Fresh approval up to ₹2,000
+  Preview --> SecondPreview: First approval above ₹2,000
+  SecondPreview --> Placed: Fresh second approval
+  Preview --> Expired: Quote expired or cart or profile changed
+  SecondPreview --> Expired: Quote expired or cart or profile changed
   Placed --> Accepted
   Placed --> Cancelled
   Accepted --> Cancelled
@@ -49,20 +70,24 @@ stateDiagram-v2
   OutForDelivery --> Delivered
 ```
 
-Approval carries a preview ID tied to user, revisions, stage, five-minute expiry, and quoted total. Genie hides placement from the model's available tools. The controller accepts a dedicated UI approval or a fresh, unambiguous affirmation with the ID of the displayed preview. The microphone captures that ID when recording starts. MCP validates every approval again, including the overage and second stage. The final approval consumes the confirmation, creates an order, and clears the cart in one transaction. The order stores the final confirmation ID so retries return that order. Payment and refunds are simulated.
+A preview ID belongs to one user and binds the quoted total to the current cart revision, profile revision, approval stage, and five-minute expiry. Approving more than ₹2,000 consumes the first approval and issues a new preview. Genie keeps `place_order` outside the model’s tool list. The controller calls it only for a dedicated approval action or a recognized fresh affirmation tied to the displayed ID.
 
-PostgreSQL persists a status timeline. Order reads apply due transitions, including after downtime. Simulated delivery finishes at the quoted ETA. The local and Render maintenance loop also advances orders without incoming requests. Order SSE sends a current snapshot on connection and whenever it changes, so a reconnect recovers any missed status. Cancellation locks the order, applies due transitions, and accepts cancellation through ACCEPTED.
+The final transaction consumes the confirmation, creates the order, and clears the cart and temporary order restrictions. The order retains the final confirmation ID so retries return that order. Database row locks and revision checks protect the checkout across instances.
 
-## Genie and audio
+The simulator persists status timestamps and advances due steps on order reads. Local and Render workers also advance orders in the background. Cancellation is accepted through `ACCEPTED`. Order SSE pushes snapshots into Genie and the Orders tab, including the latest state on reconnect. Checkout revision events retire stale previews in open tabs. [Checkout and order implementation](twiggy/commerce.py) · [Order SSE](twiggy/api.py:277)
 
-Text uses a POST SSE stream over fetch for reply deltas, tool activity, cart updates, and previews. A separate GET SSE stream provides order tracking. OpenAI receives a short conversation history and the current profile constraints. Each function call uses MCP. The last 24 chat messages and pending preview are durable. The in-memory Genie turn guard serializes a user's turns within a process. Keep the default single worker for local and Render runs. Vercel can serve a user's turns on different instances, while PostgreSQL locks and revision checks protect cart and checkout transactions across instances.
+## Genie text and voice
 
-Push-to-talk sends mono 16 kHz PCM to Deepgram Nova-3 in multilingual mode with English and Hindi hints. The browser shows interim captions. Releasing the microphone flushes finalized transcript segments as one turn through the same Genie controller. Voice replies use the same event data on the WebSocket alongside binary audio.
+The React client posts text turns to `/api/genie/chat` and reads an SSE stream of messages, tool activity, cart updates, previews, and order outcomes. Genie passes a short conversation history and the current constraints to the model. It checks the catalog first for clear orders with an empty cart and preserves the restaurant on edits to a populated cart. “My usual” looks for a repeated delivered order and verifies it against the current menu before recommending it.
 
-Cartesia receives short clauses or complete word groups as OpenAI produces text, using one Sonic 3.5 context per reply. The browser schedules 24 kHz PCM as soon as the first frame arrives. Pressing the microphone again stops queued playback, interrupts the previous voice response, and begins a new capture. Preview totals and order outcomes are spoken from transaction results. [Deepgram language hints](https://developers.deepgram.com/docs/nova-3-language-prompting) · [Cartesia continuations](https://docs.cartesia.ai/build-with-cartesia/capability-guides/stream-inputs-using-continuations)
+Push-to-talk streams 16 kHz mono PCM on `/api/genie/voice`. Deepgram Nova-3 sends interim English and Hindi captions. On release, the finalized transcript goes through the same controller as text. The browser captures the displayed preview ID at the start of recording, so a spoken approval applies to that preview.
 
-## Welcome image
+Genie sends completed clauses and word groups to Cartesia Sonic 3.5 over a continuation context. The browser schedules 24 kHz PCM as frames arrive. A new microphone press stops playback and interrupts the last reply. Checkout prices, totals, and outcomes are rendered from transaction results. [Voice bridge](twiggy/voice.py) · [Text streaming](twiggy/genie_api.py) · [Voice measurements](eval/voice-results.json)
 
-The built-in ImageGen tool created the [welcome photograph](web/src/assets/biryani.webp) from this prompt.
+## Testing and operational boundaries
 
-> Use case: photorealistic-natural. Asset type: food photograph for the right half of a Twiggy food assistant dashboard. Close overhead photograph of a generous ceramic bowl of Hyderabadi biryani on a matte deep forest green tabletop with a little metal bowl of raita and a few curry leaves. Rich gold and red individual long grains, coriander, caramelized onion, natural dish styling, realistic authentic Indian takeaway meal. Bowl centered slightly right, filling most of a landscape frame, edges of the deep green table visible. Soft directional daylight with natural shadow, appetizing editorial quality. No text, people, logos, borders, or graphic overlays.
+The text evaluator runs the original intents through the same SSE endpoint as the browser. It inspects tool results, cart items, checkout previews, and structured approval events. The supplemental cases exercise high-value approval and the restaurant-description injection. The report includes observed task success, detected violations, tool calls, latency, and estimated OpenAI cost. [Evaluator](scripts/evaluate.py) · [Results](eval/results.json)
+
+Genie’s turn guard is process-local. PostgreSQL enforces the commerce invariants when Vercel instances process requests concurrently. On Vercel, expiry is enforced on authentication and old evaluator rows need a scheduled cleanup job. The health endpoint checks database connectivity. Verify the migration and authenticated MCP discovery as separate release checks.
+
+The [welcome photograph](web/src/assets/biryani.webp) is an ImageGen asset created for Twiggy.

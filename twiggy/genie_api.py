@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/genie")
 
 class Message(BaseModel):
     text: Annotated[str, Field(max_length=1500)] = ""
-    action: Literal["preview", "approve", "dismiss", "clear_limit"] | None = None
+    action: Literal["preview", "approve", "dismiss", "clear_limit", "clear_restrictions"] | None = None
     presented_id: Annotated[str, Field(max_length=64)] | None = None
 
     @model_validator(mode="after")
