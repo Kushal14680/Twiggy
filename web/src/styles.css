@@ -81,6 +81,14 @@ h1, h2, h3, p { margin: 0; }
   font-size: .8125rem; font-weight: 600; white-space: nowrap;
 }
 .language svg { color: var(--green); }
+.genie-order {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 4px 24px; border-bottom: 1px solid var(--line); background: var(--cream);
+  font-size: .875rem;
+}
+.genie-order div { display: flex; flex-wrap: wrap; column-gap: 10px; }
+.genie-order span { color: var(--green); }
+.genie-order button { flex-shrink: 0; }
 .chat-scroll {
   padding: 22px 24px 24px; min-height: 0; flex: 1; max-height: max(310px, calc(100dvh - 278px));
   overflow: auto; scrollbar-color: var(--control-line) transparent; scroll-padding-block: 16px;
@@ -156,6 +164,8 @@ h1, h2, h3, p { margin: 0; }
 .cart-footer span { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 8px; }
 .cart-footer b { margin-left: auto; color: var(--ink); }
 .cart-footer .text-button { flex-basis: 100%; }
+.cart-footer strong { color: var(--ink); }
+.cart-footer strong + p { margin-top: 3px; }
 .restaurant-name { color: var(--green); margin: 0 0 4px; font-size: .875rem; font-weight: 700; }
 .cart-line, .dish { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); }
 .cart-line strong, .dish strong { display: block; font-size: 14px; }
@@ -271,7 +281,7 @@ h1, h2, h3, p { margin: 0; }
   .site-nav button { flex: 1; }
   .workspace { padding: 14px 12px 28px; }
   .chat-scroll { max-height: max(290px, calc(100dvh - 285px)); padding-block: 16px 18px; }
-  .chat-head, .chat-scroll, .compose, .browse { padding-inline: 15px; }
+  .chat-head, .chat-scroll, .compose, .browse, .genie-order { padding-inline: 15px; }
   .chat-head { gap: 8px; padding-block: 13px; }
   .chat-head p { font-size: .75rem; }
   .language { font-size: .75rem; }

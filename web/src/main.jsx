@@ -5,7 +5,7 @@ import {
   Sparkles, UserRound,
 } from 'lucide-react';
 import Account, { dietName } from './Account';
-import { Cart, Catalog, Checkout, Orders } from './Commerce';
+import { Cart, Catalog, Checkout, Orders, OrderUpdate } from './Commerce';
 import { api, chat } from './api';
 import { useVoice } from './voice';
 import biryani from './assets/biryani.webp';
@@ -255,6 +255,7 @@ function App() {
           <div className="chat-head"><GenieMark /><div><h2>Genie</h2><p>Your food ordering assistant</p></div>
             <span className="language"><AudioLines size={16} /> English &amp; Hinglish</span>
           </div>
+          {orders[0] && <OrderUpdate order={orders[0]} onView={() => setTab('orders')} />}
           <div className="chat-scroll">
             {!messages.length && <Welcome onSend={sendText} />}
             <div className="messages" aria-live="polite">
@@ -308,7 +309,8 @@ function App() {
       </div>
       <aside className="sidebar">
         <Cart cart={cart} profile={profile} edit={edit} review={() => send({ action: 'preview' })}
-          clearLimit={() => send({ action: 'clear_limit' })} busy={!!busy || editing} />
+          clearLimit={() => send({ action: 'clear_limit' })}
+          clearRestrictions={() => send({ action: 'clear_restrictions' })} busy={!!busy || editing} />
         {profile && <section className="preferences">
           <div><Leaf size={18} /><h2>Food preferences</h2></div>
           <p>{dietName[profile.diet]}{profile.allergens.length ? ' · Avoid ' + profile.allergens.join(', ').replaceAll('_', ' ') : ''}</p>

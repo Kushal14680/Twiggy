@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Clock3, Minus, Plus, Search, ShoppingBag, Star, Truck } from 'lucide-react';
+import { dietName } from './Account';
 import { api, price } from './api';
 
-export function Cart({ cart, edit, review, clearLimit, busy, profile }) {
+export function Cart({ cart, edit, review, clearLimit, clearRestrictions, busy, profile }) {
   const items = cart?.items ?? [];
+  const restrictions = cart?.order_restrictions;
+  const excluded = restrictions?.allergens?.join(', ').replaceAll('_', ' ');
   return (
     <section className="cart-panel">
       <div className="cart-title">
@@ -36,11 +39,18 @@ export function Cart({ cart, edit, review, clearLimit, busy, profile }) {
         <strong>Your cart is empty</strong>
         <p>Ask Genie for a dish or browse the menu.</p>
       </div>}
-      {(cart?.order_limit || profile?.budget) && <div className="cart-footer">
+      {(cart?.order_limit || profile?.budget || restrictions) && <div className="cart-footer">
         {profile?.budget && <span>Saved budget <b>{price(profile.budget)}</b></span>}
         {cart?.order_limit && <span>Order limit <b>{price(cart.order_limit)}</b>
           <button className="text-button" type="button" onClick={clearLimit} disabled={busy}>Clear limit</button>
         </span>}
+        {restrictions && <div>
+          <strong>This order</strong>
+          <p>{[dietName[restrictions.diet], excluded && 'Avoid ' + excluded].filter(Boolean).join(' · ')}</p>
+          <button className="text-button" type="button" onClick={clearRestrictions} disabled={busy}>
+            Clear order restrictions
+          </button>
+        </div>}
       </div>}
     </section>
   );
@@ -145,6 +155,16 @@ const statuses = {
   PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Preparing', OUT_FOR_DELIVERY: 'Out for delivery',
   DELIVERED: 'Delivered', CANCELLED: 'Cancelled',
 };
+
+export function OrderUpdate({ order, onView }) {
+  return <div className="genie-order">
+    <div role="status">
+      <strong>{order.restaurant_name}</strong>
+      <span>{statuses[order.status]}</span>
+    </div>
+    <button className="text-button" type="button" onClick={onView}>View orders</button>
+  </div>;
+}
 
 export function Orders({ orders, onCancel, profile, requireAccount }) {
   return <section className="browse">

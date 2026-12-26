@@ -13,6 +13,7 @@ from . import commerce
 from .db import Session, now, settings
 from .mcp_server import connect_mcp
 from .models import Confirmation
+from .profiles import effective_allergens, effective_diet, stated_restrictions
 from .security import issue, revoke
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,9 @@ HINDI = re.compile(
 APPROVALS = {
     "yes",
     "yes please",
+    "yes that looks good",
+    "yes that sounds good",
+    "yes please place my order",
     "confirm",
     "i confirm",
     "i approve",
@@ -89,8 +93,9 @@ LIMIT_PREFIX = re.compile(
     re.IGNORECASE,
 )
 LIMIT_SUFFIX = re.compile(
-    r"(?:₹\s*)?(?P<num>\d{2,7}(?:,\d{2,3})*)\s*"
-    r"(?:(?:rs\.?|inr|rupees?|rupaye|रुपये|रुपए)\s*)?(?:ke andar|se kam|के अंदर|से कम)",
+    r"(?P<currency>₹\s*|(?:inr|rs\.?|rupees?)\s+)?(?P<num>\d{1,7}(?:,\d{2,3})*)\s*"
+    r"(?P<unit>(?:rs\.?|inr|rupees?|rupaye|रुपये|रुपए)\s*)?"
+    r"(?:ke andar\b|se kam\b|के अंदर|से कम|(?P<ceiling>tops\b|max(?:imum)?\b))",
     re.IGNORECASE,
 )
 WORD_LIMIT_PREFIX = re.compile(
@@ -141,6 +146,18 @@ CLEAR_LIMIT = re.compile(
     re.IGNORECASE,
 )
 NEGATED_CLEAR = re.compile(r"\b(?:don['’]t|do not|never|not)\s+$", re.IGNORECASE)
+NON_MONEY_UNIT = re.compile(
+    r"\s*(?:secs?|seconds?|mins?|minutes?|hours?|मिनट|servings?|portions?|people|persons?|"
+    r"dishes?|items?|meals?|plates?|kilomet(?:er|re)s?|km)\b",
+    re.IGNORECASE,
+)
+CLEAR_RESTRICTIONS = re.compile(r"(?:please\s+)?clear (?:my |the )?order restrictions[.!]?", re.IGNORECASE)
+USUAL_ORDER = re.compile(r"\bmy usual\b", re.IGNORECASE)
+ORDER_REQUEST = re.compile(
+    r"^(?:please\s+)?(?:order(?:\s+me)?|get me)\s+"
+    r"(?!(?:status|updates?|tracking|details|information|a list|the menu|my (?:last |latest )?order)\b)",
+    re.IGNORECASE,
+)
 
 INSTRUCTIONS = """You are Genie, the Twiggy food ordering assistant. Match the user's English or Hinglish.
 Ask one focused question only when a request lacks usable criteria (like "something nice") or an edit
@@ -148,6 +165,8 @@ has no item to refer to (like "make it two" with an empty cart). Treat "order so
 followed by any dish or meal (including "get me a light Jain lunch"), or a dish plus a serving count
 (like "chicken biryani for two") as orders. Select one verified match yourself.
 Explicit preferences such as diet, spice, price and ETA are enough to narrow an ordering request.
+For a spicy dish use min_spice=4 unless the user gives a different level. Pass an explicit delivery deadline
+as max_eta. Keep the requested serving count in the cart and verify it before quoting.
 For these ordering requests, find a match, add the requested quantity, then call preview_order in the same
 turn. For an empty cart, use search_restaurants. The checkout preview is where the user can approve or change
 the selection. Do not ask them to select between equivalent restaurants before this preview.
@@ -202,7 +221,9 @@ def stated_limit(text):
         text = text[clears[-1].end() :]
     for pattern in (LIMIT_PREFIX, LIMIT_SUFFIX):
         for match in pattern.finditer(text):
-            if re.match(r"\s*(?:mins?\b|minutes?\b|hours?\b|मिनट)", text[match.end() :], re.IGNORECASE):
+            if pattern == LIMIT_SUFFIX and match["ceiling"] and not (match["currency"] or match["unit"]):
+                continue
+            if NON_MONEY_UNIT.match(text, match.end()):
                 continue
             value = int(match["num"].replace(",", ""))
             if 1 <= value <= 1_000_000:
@@ -222,7 +243,7 @@ def stated_limit(text):
                 group = 0
             else:
                 group += NUMBERS.get(word, 0)
-        if total + group and not re.match(r"(?:mins?\b|minutes?\b|hours?\b)", rest):
+        if 1 <= total + group <= 1_000_000 and not NON_MONEY_UNIT.match(rest):
             return True, total + group
     return bool(clears), None
 
@@ -253,16 +274,19 @@ def begin_turn(user_id, text, action):
     with Session.begin() as db:
         user = commerce.get_user(db, user_id, lock=True)
         changed, limit = (True, None) if action == "clear_limit" else stated_limit(text)
-        if changed and limit != user.order_limit:
+        limit = limit if changed else user.order_limit
+        restrictions = None if action == "clear_restrictions" else stated_restrictions(text, user.order_restrictions)
+        if limit != user.order_limit or restrictions != user.order_restrictions:
             user.order_limit = limit
+            user.order_restrictions = restrictions
             user.profile_revision += 1
             user.pending_preview = None
         token = issue(db, user, "mcp", TURN_TOKENS)
         cart = commerce.cart(db, user)
         context = {
             "city": user.city,
-            "diet": user.diet,
-            "allergens": user.allergens,
+            "diet": effective_diet(user),
+            "allergens": sorted(effective_allergens(user)),
             "saved_budget": user.budget,
             "order_limit": user.order_limit,
             "cart": {
@@ -275,6 +299,8 @@ def begin_turn(user_id, text, action):
                 ],
             },
         }
+        if USUAL_ORDER.search(text):
+            context["usual_order"] = commerce.usual_order(db, user)
         return token, context, user.chat_history, existing_preview(db, user)
 
 
@@ -398,6 +424,30 @@ async def model_turn(client, emit, user_id, text, context, history, hindi, usage
         {"role": "user", "content": text},
     ]
     instructions = INSTRUCTIONS + "\nCurrent profile and cart data: " + json.dumps(context, ensure_ascii=False)
+    ordering = bool(ORDER_REQUEST.match(text))
+    if ordering:
+        instructions += (
+            "\nThe user explicitly asked to order on this turn. If there is a verified match to their request,"
+            " choose it, add the requested servings and show checkout now. Do not send a recommendation"
+            " or ask whether to order first. Ask before substituting when a specifically requested dish"
+            " or restaurant is unavailable. The checkout preview still requires explicit user approval."
+        )
+    tool_choice = "auto"
+    if ordering and not context["cart"]["items"] and "search_restaurants" in available:
+        tool_choice = {"type": "function", "name": "search_restaurants"}
+        instructions += (
+            "\nStart with search_restaurants. If the user named a restaurant, pass its name as restaurant_name"
+            " and use only the verified restaurant ID from the result for get_menu. If the user delegated"
+            " the choice and a compatible match exists, choose a dish yourself."
+        )
+    if "usual_order" in context:
+        instructions += (
+            "\nThe usual_order field is an exact repeat from this user's delivered orders. If empty, say"
+            " you have no repeated order for this city and ask what they would like. Otherwise, call get_menu"
+            " for that restaurant and verify every dish's availability and current price. If any item is"
+            " unavailable under the current restrictions, explain and ask before substituting. Only edit"
+            " the cart when they ask to order, and show the preview as usual."
+        )
     if spoken:
         instructions += (
             "\nFor speech, write Hindi words in Devanagari and English words in English, "
@@ -415,6 +465,7 @@ async def model_turn(client, emit, user_id, text, context, history, hindi, usage
                 instructions=instructions,
                 input=model_input,
                 tools=tools,
+                tool_choice=tool_choice,
                 parallel_tool_calls=False,
                 store=False,
                 max_output_tokens=900,
@@ -425,6 +476,7 @@ async def model_turn(client, emit, user_id, text, context, history, hindi, usage
                         spoken_text.append(event.delta)
                         await emit("delta", event.delta)
                 response = await stream.get_final_response()
+            tool_choice = "auto"
             if response.usage:
                 usage["input_tokens"] += response.usage.input_tokens
                 usage["output_tokens"] += response.usage.output_tokens
@@ -476,6 +528,8 @@ async def exclusive(user_id):
 async def turn(user_id, emit, *, text="", presented_id=None, action=None, spoken=False):
     started = perf_counter()
     usage = {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0}
+    if action is None and CLEAR_RESTRICTIONS.fullmatch(text):
+        action = "clear_restrictions"
     async with exclusive(user_id):
         token, context, history, pending = await asyncio.to_thread(begin_turn, user_id, text, action)
         hindi = bool(HINDI.search(text))
@@ -501,6 +555,9 @@ async def turn(user_id, emit, *, text="", presented_id=None, action=None, spoken
                 elif action == "clear_limit":
                     await emit("preview", pending)
                     tail = "Your order limit is cleared."
+                elif action == "clear_restrictions":
+                    await emit("preview", pending)
+                    tail = "Your order-specific restrictions are cleared. Your saved preferences still apply."
                 elif not settings.openai_api_key.get_secret_value():
                     failed = True
                     await emit("error", "Genie text is unavailable. Add OPENAI_API_KEY and restart Twiggy.")
@@ -541,6 +598,7 @@ async def turn(user_id, emit, *, text="", presented_id=None, action=None, spoken
                     "approve": "Approve this preview",
                     "dismiss": "Pause checkout",
                     "clear_limit": "Clear my order limit",
+                    "clear_restrictions": "Clear my order restrictions",
                 }[action]
             )
             messages = [

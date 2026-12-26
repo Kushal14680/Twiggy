@@ -47,6 +47,11 @@ class CartItem(DishResult):
     line_total: int
 
 
+class OrderRestrictions(BaseModel):
+    diet: Literal["egg", "veg", "jain"] | None = None
+    allergens: list[str] = Field(default_factory=list)
+
+
 class CartResult(BaseModel):
     items: list[CartItem]
     total: int
@@ -57,6 +62,7 @@ class CartResult(BaseModel):
     revision: int
     saved_budget: int | None
     order_limit: int | None
+    order_restrictions: OrderRestrictions | None = None
     above_saved_budget: bool
 
 

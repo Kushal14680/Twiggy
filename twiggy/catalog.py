@@ -4,7 +4,7 @@ import re
 from sqlalchemy import select
 
 from .models import Dish, Restaurant
-from .profiles import CITY_CENTERS, normalize_allergen
+from .profiles import CITY_CENTERS, effective_allergens, effective_diet, normalize_allergen
 
 DESSERT = re.compile(
     r"gulab|rasmalai|rasgulla|kheer|kulfi|halwa|ice cream|brownie|cake|jalebi|mishti|falooda|fruit custard|chikki",
@@ -128,7 +128,8 @@ def search(
     if max_spice is not None:
         filters.append(Dish.spice_level <= max_spice)
 
-    excluded = set(user.allergens) | {normalize_allergen(value) for value in exclude_allergens}
+    excluded = effective_allergens(user) | {normalize_allergen(value) for value in exclude_allergens}
+    user_diet = effective_diet(user)
     order_limit = user.order_limit if respect_order_limit else None
     budget = min(value for value in (user.budget, order_limit, 1_000_001) if value is not None)
     excluded_matches = set()
@@ -140,7 +141,7 @@ def search(
             continue
         if not matches_name(query, dish, restaurant):
             continue
-        if not fits_diet(dish, user.diet) or (diet and not fits_diet(dish, diet)):
+        if not fits_diet(dish, user_diet) or (diet and not fits_diet(dish, diet)):
             continue
         delivery_eta = eta(dish, restaurant, user)
         if (max_eta is not None and delivery_eta > max_eta) or (
@@ -175,11 +176,12 @@ def menu(db, user, restaurant_id):
     if not restaurant or restaurant.city != user.city:
         return None
     dishes = db.scalars(select(Dish).where(Dish.restaurant_id == restaurant.id).order_by(Dish.id))
+    diet, allergens = effective_diet(user), effective_allergens(user)
     return {
         **restaurant_view(restaurant),
         "dishes": [
             dish_view(dish, restaurant, user)
             for dish in dishes
-            if fits_diet(dish, user.diet) and not declared_allergens(dish).intersection(user.allergens)
+            if fits_diet(dish, diet) and not declared_allergens(dish).intersection(allergens)
         ],
     }

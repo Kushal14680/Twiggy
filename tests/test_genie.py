@@ -6,6 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from twiggy import genie, voice
+from twiggy.profiles import stated_restrictions
 
 
 @pytest.mark.parametrize(
@@ -23,6 +24,10 @@ from twiggy import genie, voice
         ("₹300 limit hata do", (True, None)),
         ("don't clear my order limit", (False, None)),
         ("make it two", (False, None)),
+        ("No more than 2 servings, please.", (False, None)),
+        ("At most two portions under ₹500.", (True, 500)),
+        ("₹300 tops.", (True, 300)),
+        ("500 rupees max.", (True, 500)),
     ],
 )
 def test_stated_limit(text, expected):
@@ -34,6 +39,8 @@ def test_stated_limit(text, expected):
     [
         ("Yes, go ahead.", True),
         ("Yes. Go ahead.", True),
+        ("Yes, that looks good.", True),
+        ("Yes, that looks good but change the quantity.", False),
         ("हाँ ऑर्डर कर दो।", True),
         ("हां, order कर दो.", True),
         ("Haan, order kar do!", True),
@@ -47,6 +54,23 @@ def test_approval_phrases(text, expected):
     assert genie.is_approval(text) is expected
 
 
+def test_order_restrictions_preserve_prior_exclusions():
+    restrictions = stated_restrictions("I'm vegetarian. No peanuts, milk or eggs, and gluten-free.", None)
+    assert restrictions == {"diet": "veg", "allergens": ["dairy", "egg", "gluten", "peanut"]}
+    assert stated_restrictions("I'm not vegetarian and not allergic to soy.", None) is None
+    assert stated_restrictions("Non-veg, please.", restrictions) == restrictions
+    assert stated_restrictions("Jain please, without shrimp.", restrictions) == {
+        "diet": "jain", "allergens": ["dairy", "egg", "gluten", "peanut", "shellfish"],
+    }
+
+
+def test_order_request_distinguishes_ordering_from_discovery():
+    assert genie.ORDER_REQUEST.match("Get me a light Jain lunch")
+    assert genie.ORDER_REQUEST.match("Please order three masala dosas")
+    assert not genie.ORDER_REQUEST.match("Find me a light Jain lunch")
+    assert not genie.ORDER_REQUEST.match("Get me my last order status")
+
+
 def test_speech_chunking_keeps_partial_words():
     chunks, residual = voice.chunks("This is a short first spoken clause, then part")
     assert chunks == ["This is a short first spoken clause, "]
@@ -58,8 +82,13 @@ def test_speech_chunking_keeps_partial_words():
     assert voice.chunks("  The total is 2,000 rupees ") == (["  The total is 2,000 rupees "], "")
 
 
-def test_model_streams_tools_and_carries_context(monkeypatch):
+@pytest.mark.parametrize(
+    "text",
+    ["Find one nearby", "Order from Chaat Hub 1, whatever they recommend", "Order a dosa from Chaat Hub 1"],
+)
+def test_model_streams_tools_and_carries_context(monkeypatch, text):
     calls = []
+    tool_choices = []
     events = []
 
     class Output:
@@ -80,6 +109,7 @@ def test_model_streams_tools_and_carries_context(monkeypatch):
             @asynccontextmanager
             async def stream(**kwargs):
                 calls.append(list(kwargs["input"]))
+                tool_choices.append(kwargs["tool_choice"])
                 outputs = [search] if len(calls) == 1 else [message]
 
                 class Reply:
@@ -122,13 +152,15 @@ def test_model_streams_tools_and_carries_context(monkeypatch):
             MCP(),
             emit,
             "test",
-            "Find one nearby",
-            {},
+            text,
+            {"cart": {"items": []}},
             history,
             False,
             {},
             spoken=False,
         ) == ("", "I found a dosa.")
+        first_choice = {"type": "function", "name": "search_restaurants"} if text.startswith("Order") else "auto"
+        assert tool_choices == [first_choice, "auto"]
         assert calls[0][:2] == history
         assert calls[1][-1]["type"] == "function_call_output"
         assert [event[0] for event in events] == ["tool", "tool", "delta", "delta"]

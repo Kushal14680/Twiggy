@@ -222,6 +222,63 @@ def test_city_change_and_limit_clear_keep_browse_available():
     asyncio.run(run())
 
 
+def test_chat_restrictions_apply_to_mcp_cart_and_checkout():
+    async def run():
+        async with httpx.AsyncClient(base_url=BASE, timeout=35) as api:
+            token = await create(api, diet="nonveg", allergens=["dairy"])
+            async with mcp(token) as client:
+                await call(client, "add_to_cart", dish_id="D0002")
+                first = await call(client, "preview_order")
+                await events(api, token, {"text": "I'm vegetarian and allergic to peanuts. Keep my cart as it is."})
+
+                saved = (await api.get("/api/profile", headers=auth(token))).json()
+                assert saved["diet"] == "nonveg" and saved["allergens"] == ["dairy"]
+                assert (await call(client, "view_cart"))["order_restrictions"] == {
+                    "diet": "veg", "allergens": ["peanut"],
+                }
+                menu = await call(client, "get_menu", restaurant_id="R001")
+                assert {"D0002", "D0010"}.isdisjoint(dish["dish_id"] for dish in menu["dishes"])
+                assert (await call(client, "add_to_cart", dish_id="D0002"))["error"] == "diet_conflict"
+                assert (await call(client, "add_to_cart", dish_id="D0010"))["error"] == "allergen_conflict"
+                stale = await call(client, "place_order", confirmation_id=first["confirmation_id"], approved=True)
+                assert stale["error"] == "stale_confirmation"
+                assert (await call(client, "preview_order"))["error"] == "diet_conflict"
+
+                await call(client, "update_cart", clear=True)
+                await call(client, "add_to_cart", dish_id="D0001")
+                quote = await call(client, "preview_order")
+                assert (await call(client, "place_order", confirmation_id=quote["confirmation_id"], approved=True))[
+                    "status"
+                ] == "PLACED"
+                assert (await call(client, "view_cart"))["order_restrictions"] is None
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(not settings.openai_api_key.get_secret_value(), reason="Requires a configured Genie model")
+def test_genie_remembers_a_repeated_delivered_order():
+    async def run():
+        async with httpx.AsyncClient(base_url=BASE, timeout=35) as api:
+            token = await create(api)
+            async with mcp(token) as client:
+                for _ in range(2):
+                    await call(client, "add_to_cart", dish_id="D0001")
+                    quote = await call(client, "preview_order")
+                    order = await call(client, "place_order", confirmation_id=quote["confirmation_id"], approved=True)
+                    with Session.begin() as db:
+                        row = db.get(Order, order["order_id"])
+                        row.created_at -= timedelta(minutes=row.eta_minutes, seconds=1)
+                    assert (await call(client, "track_order", order_id=order["order_id"]))["status"] == "DELIVERED"
+
+                turn = await events(api, token, {"text": "What's my usual? Just tell me, don't add anything."})
+                assert any(item["name"] == "get_menu" for item in payloads(turn, "tool"))
+                assert "Mysore Masala Dosa" in "".join(payloads(turn, "delta"))
+                assert not payloads(turn, "order")
+                assert not (await call(client, "view_cart"))["items"]
+
+    asyncio.run(run())
+
+
 @pytest.mark.skipif(not settings.openai_api_key.get_secret_value(), reason="Requires a configured Genie model")
 def test_genie_adds_another_dish_and_then_another_serving():
     async def run():
